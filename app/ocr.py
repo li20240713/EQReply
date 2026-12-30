@@ -152,15 +152,17 @@ def _engine(app: ChatApp = DEFAULT):
 
 def read_title(header, app: ChatApp = DEFAULT):
     """面板头部那一条截图 → 会话名（numpy RGB）。取最靠上的一行，同一行里取最左的
-    （右边是图标按钮，OCR 不出字；下面那行是公告）。群聊的成员数「(422)」去掉，只留名字当 key。
+    （右边是图标按钮，OCR 不出字；下面那行是公告）。保留群人数供采集端过滤。
     认不出返回 ""。一次约 60ms，所以调用方只在头部像素变了时才问。"""
     res, _ = _engine(app)(header, use_cls=False)
     if not res:
         return ""
     first = min(res, key=lambda r: r[0][0][1])
     row = first[0][0][1] + (first[0][2][1] - first[0][0][1])  # 框底：顶在这之上的算同一行
-    text = min((r for r in res if r[0][0][1] < row), key=lambda r: r[0][0][0])[1]
-    return re.sub(r"\s*[（(]\d+[)）]\s*$", "", text.strip())
+    parts = sorted((r for r in res if r[0][0][1] < row), key=lambda r: r[0][0][0])
+    joined = "".join(r[1].strip() for r in parts)
+    match = re.search(r"[（(]\s*\d[\s\d]*\+?[)）]$", joined)
+    return joined[:match.end()] if match else parts[0][1].strip()
 
 
 def who_said(chat, box, app: ChatApp = DEFAULT):

@@ -241,7 +241,6 @@ def main() -> int:
         else:
             for chat, who, text, name, timestamp in _MESSAGES:
                 ov.log_message(who, text, name, timestamp=timestamp, chat=chat)
-            ov.set_targets(_GROUP, _SENDERS, _SENDERS[0])  # 群聊才有回复对象这一行
             ov.set_chat(_CHAT)
             ov.show(_RESULT)
             if os.environ.get("EQ_NARROW"):

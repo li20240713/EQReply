@@ -51,6 +51,8 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
     cap = None
     readers = {}  # {会话名: Reader}，一个会话一套去重状态
     last_backfill_sig = None  # 上一次发过的补录快照，屏幕没动就不重复发
+    blocked_head = None
+    blocked_titles = set()
     title, head = "", None  # 当前会话名 / 上一帧的头部像素
     last_area = None  # 上次发给父进程的 4 元组，变了才再发一次
     previous = None
@@ -85,6 +87,10 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                 if area is not None:
                     x0, y0, x1, y1, bg, y_pane = area
                     crop = full[y_pane:y0, x0:x1]
+                    if blocked_head is not None and np.array_equal(crop, blocked_head):
+                        time.sleep(0.05)
+                        continue
+                    blocked_head = None
                     if head is not None and np.array_equal(crop, head):
                         name = title
                     else:
@@ -95,7 +101,11 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                             raw = ""
                         if not wechat:
                             raw = raw or title or "当前会话"
-                        if chatapps.is_chat(raw, app.key):
+                        if chatapps.group_title(raw) or raw in blocked_titles:
+                            if chatapps.group_title(raw):
+                                blocked_titles.add(raw.replace("（", "(").rsplit("(", 1)[0].strip())
+                            blocked_head = crop.copy()
+                        elif chatapps.is_chat(raw, app.key):
                             name = raw  # 会话标题是存档和偏好的边界，不能按消息相似度合并
                             head = crop.copy()
                 if not name:
@@ -105,6 +115,26 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                         warned = True
                     title, head, last_area, last_backfill_sig = "", None, None, None
                 else:
+                    rect = (x0, y0, x1, y1)
+                    reader = readers.setdefault(name, Reader(app))
+                    backfilling = backfill_on is not None and backfill_on.is_set()
+                    if backfilling:
+                        # 向上滚时整屏可能没有时间线；别拿上一帧（更晚）的时间兜底，
+                        # 交给 main 按相邻时间线近似。正常采集才沿用上一帧时间。
+                        reader.last_known_ts = None
+                    ocr_start = time.monotonic()
+                    lines = reader.read(full[y0:y1, x0:x1], bg)
+                    ocr_ms = (time.monotonic()-ocr_start)*1000
+                    if any(w == "her" and n for w, n, *_ in lines):
+                        blocked_titles.add(name)
+                        blocked_head = crop.copy()
+                        previous = head = last_area = last_backfill_sig = None
+                        title = ""
+                        if not warned:
+                            q.put(("nonchat",))
+                        warned = True
+                        time.sleep(0.05)
+                        continue
                     warned = False
                     cap.area = area
                     rect = (x0, y0, x1, y1)
@@ -114,15 +144,6 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                     if name != title:
                         title = name
                         q.put(("chat", title))
-                    reader = readers.setdefault(title, Reader(app))
-                    backfilling = backfill_on is not None and backfill_on.is_set()
-                    if backfilling:
-                        # 向上滚时整屏可能没有时间线；别拿上一帧（更晚）的时间兜底，
-                        # 交给 main 按相邻时间线近似。正常采集才沿用上一帧时间。
-                        reader.last_known_ts = None
-                    ocr_start = time.monotonic()
-                    lines = reader.read(full[y0:y1, x0:x1], bg)
-                    ocr_ms = (time.monotonic()-ocr_start)*1000
                     new = reader.new_lines(lines)
                     anchor = live_anchor(previous, title, lines, new)
                     previous = (title, lines[-1][:3]) if lines and not backfilling and lines[-1][0] == "her" else None

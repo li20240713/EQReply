@@ -405,11 +405,61 @@ class WiringTests(unittest.TestCase):
         cap = Mock()
         cap.alive.side_effect = [True, True, False]
         cap.settled.side_effect = [np.full((4, 4, 3), n) for n in range(2)]
-        with patch.multiple(worker, Capture=Mock(return_value=cap), unminimize=Mock(), Reader=Mock(),
+        reader = Mock()
+        reader.read.return_value = reader.new_lines.return_value = []
+        with patch.multiple(worker, Capture=Mock(return_value=cap), unminimize=Mock(), Reader=Mock(return_value=reader),
                             chat_area=Mock(return_value=(0, 2, 4, 4, None, 0)),
                             read_title=Mock(side_effect=["项目组甲", "项目组乙"])):
             worker.run(self.main.q, 0, Mock(), Mock(is_set=lambda: False), "wechat")
         self.assertEqual([v[1] for v in self.main.q.queue if v[0] == "chat"], ["项目组甲", "项目组乙"])
+
+    def test_group_packets_cancel_pending_job(self):
+        for kind in ("lines", "backfill"):
+            self.state.update(chat="演示", area=(1,2,3,4), job={"running":True})
+            self.main.q.put((kind, "演示", [("her","成员","消息",None)], (1,2,3,4)))
+            self.main.drain()
+            self.assertIsNone(self.state["job"])
+            self.assertIsNone(self.state["area"])
+            self.assertFalse(self.state["chat"])
+        self.ui.log_message.assert_not_called()
+        self.assertEqual(self.ui.leave_chat.call_count, 2)
+
+    def test_old_group_cannot_be_rebuilt_or_drafted(self):
+        with self.assertRaisesRegex(RuntimeError, "仅支持私聊"):
+            self.main.start_rebuild("演示", [{"who":"her", "name":"成员"}], Mock())
+        with patch.object(self.main, "analyze_bg") as draft:
+            self.main.start_analyze("演示", [("her","消息","成员")])
+            draft.assert_not_called()
+            self.ui.invalidate_replies.assert_called_once()
+
+    def test_private_only_capture(self):
+        import numpy as np
+        worker = self.main.worker
+        cap, reader = Mock(), Mock()
+        cap.alive.side_effect = [True] * 6 + [False]
+        cap.settled.side_effect = [np.full((4,4,3), n) for n in (0,0,1,2,3,4)]
+        reader.read.side_effect = [[("her","成员","跳过",2,None)], [("her",None,"你好",2,None)]]
+        reader.new_lines.return_value = [("her",None,"你好",None)]
+        with patch.multiple(worker, Capture=Mock(return_value=cap), unminimize=Mock(),
+                            Reader=Mock(return_value=reader),
+                            chat_area=Mock(return_value=(0,2,4,4,None,0)),
+                            read_title=Mock(side_effect=["团队（ ３２ ）","团队","同学","同学","小李"])):
+            worker.run(self.main.q, 0, Mock(), Mock(is_set=lambda: False), "wechat")
+        events = list(self.main.q.queue)
+        self.assertEqual([m[1] for m in events if m[0] in ("chat","lines","backfill")], ["小李","小李"])
+        self.assertEqual(reader.read.call_count, 2)
+        self.assertEqual(reader.new_lines.call_count, 1)
+        self.assertEqual(sum(m[0]=="nonchat" for m in events), 1)
+
+    def test_split_count(self):
+        from app import ocr, chatapps
+        def box(i, text):
+            return ([[i,0],[i+1,0],[i+1,10],[i,10]], text, 1)
+        parts = [box(i,t) for i,t in enumerate(["兴趣小组","(","42",")"])]
+        with patch.object(ocr, "_engine", return_value=Mock(return_value=(parts,None))):
+            self.assertFalse(chatapps.is_chat(ocr.read_title(None)))
+        self.assertTrue(chatapps.is_chat("小李（同学）"))
+
 
     def test_ocr_same_text_distinct_members(self):
         from app.ocr import Reader

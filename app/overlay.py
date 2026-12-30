@@ -267,12 +267,11 @@ class _ReplyCard(_Surface):
 
 
 class Overlay:
-    def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
+    def __init__(self, on_fill, on_toggle_capture=None, result_of=None,
                  on_toggle_debug=None, on_language_changed=None, on_refresh=None,
                  on_clear_archive=None, on_backfill_toggle=None, on_delete_archive=None, on_rebuild=None,
                  on_profiles=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
-        on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
         on_refresh() → 主界面「刷新」按钮：用当前会话已有记录重新生成回复建议。
         on_clear_archive() → 设置页「清空聊天存档」：清掉本地存档，返回删掉的会话数。
@@ -288,7 +287,6 @@ class Overlay:
         self.on_fill = on_fill
         self.reply_recipient = None
         self.on_toggle_capture = on_toggle_capture
-        self.on_target_change = on_target_change
         self.on_toggle_debug = on_toggle_debug
         self.on_language_changed = on_language_changed
         self.on_refresh = on_refresh
@@ -311,7 +309,6 @@ class Overlay:
         self._feed_entries = []
         self.counts = {}  # {会话名: 消息条数}
         self.hers = {}  # {会话名: 对方最近一句}
-        self.targets = {}  # {会话名: ([发言人], 当前回复对象)}
         self._chat = ""  # 微信当前开着的会话
         self._shown = ""  # 界面上正在看的会话（浏览时和上面不一样）
         self.win = _MainWindow(self._relayout)
@@ -498,33 +495,6 @@ class Overlay:
         self.chatFollow.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         chat_row.addWidget(self.chatFollow)
         body.addLayout(chat_row)
-        self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
-        target_layout = QVBoxLayout(self.targetRow)
-        target_layout.setContentsMargins(0, 0, 0, 0)
-        target_layout.setSpacing(5)
-        target_row = QHBoxLayout()
-        target_layout.addLayout(target_row)
-        target_row.setContentsMargins(0, 0, 0, 0)
-        target_row.setSpacing(8)
-        target_prefix = _tlabel("回复对象", 12, _MUTED)
-        target_prefix.setFixedWidth(56)
-        target_row.addWidget(target_prefix)
-        self.targetBox = _FitCombo()
-        bind(self.targetBox, "回复对象", "setAccessibleName")
-        bind(self.targetBox, "三条候选都按这个人来写；不选就跟着最近说话的那位", "setToolTip")
-        # 用户点选首项也算明确选择；自动显示最近成员不算。
-        self.targetBox.activated.connect(self._on_target_selected)
-        target_row.addWidget(self.targetBox, 1)
-        self.atCheck = bind(CheckBox(""), "加上 @昵称")
-        self.atCheck.setChecked(True)
-        bind(self.atCheck, "勾选后，点「填入」会在回复开头加上 @昵称。发送后群里能看到文字，但对方不会收到微信的 @ 提醒。", "setToolTip")
-        mention_row = QHBoxLayout()
-        mention_row.setSpacing(10)
-        mention_row.addWidget(self.atCheck)
-        mention_row.addWidget(_tlabel("只加文字，不会提醒对方", 12, _MUTED), 1)
-        target_layout.addLayout(mention_row)
-        self.targetRow.hide()
-        body.addWidget(self.targetRow)
         # 历史补录：文字按钮 + 一行说明，别让人只看到一个没标签的箭头图标。
         backfill_row = QHBoxLayout()
         backfill_row.setSpacing(8)
@@ -723,14 +693,6 @@ class Overlay:
         context_label.setBuddy(self.contextBox)
         context_row.addWidget(self.contextBox)
         box.addLayout(context_row)
-        target_row = QHBoxLayout()
-        target_row.addWidget(_tlabel("群聊指定回复对象", 13), 1)
-        self.targetSwitch = SwitchButton()
-        bind(self.targetSwitch, "开", "setOnText")
-        bind(self.targetSwitch, "关", "setOffText")
-        bind(self.targetSwitch, "群聊指定回复对象", "setAccessibleName")
-        target_row.addWidget(self.targetSwitch)
-        box.addLayout(target_row)
         learn_row = QHBoxLayout()
         learn_row.addWidget(_tlabel("自动学习我的聊天风格", 13), 1)
         self.learnSwitch = SwitchButton()
@@ -1146,7 +1108,6 @@ class Overlay:
         self.contextNoteEdit.setText(settings.context_note())
         self.contextBox.setValue(settings.context())
         self._refresh_chips()
-        self.targetSwitch.setChecked(settings.reply_target())
         self.learnSwitch.setChecked(settings.auto_learn())
         self.effortBox.setCurrentIndex(settings.EFFORTS.index(settings.draft_effort()))
         self._set_group(self.jev, settings.jev_provider(), settings.jev_model())
@@ -1191,7 +1152,6 @@ class Overlay:
                           llm_key_text=self.draft.keyEdit.text().strip() or None,
                           draft_model_text=self.draft.modelBox.text().strip(),
                           draft_base_url_text=base,
-                          reply_target_on=self.targetSwitch.isChecked(),
                           effort_text=settings.EFFORTS[self.effortBox.currentIndex()],
                           auto_learn_on=self.learnSwitch.isChecked(),
                           thinking_on=self.thinkingSwitch.isChecked(),
@@ -1204,7 +1164,6 @@ class Overlay:
             return
         runtime.pool.invalidate()
         self._load_settings()
-        self._render_targets()  # 开关刚改过，回到首页时这一行该显该藏得重算一次
         self._settings_feedback("设置已保存，将用于下一次回复。")
         self.setupButton.hide()
         if not self.cands and not self._busy:
@@ -1495,7 +1454,7 @@ class Overlay:
         return self._shown
 
     def forget_chat(self, title):
-        for mapping in (self.feeds, self.hers, self.targets, self.counts):
+        for mapping in (self.feeds, self.hers, self.counts):
             mapping.pop(title, None)
         if self._shown == title:
             self.invalidate_replies()
@@ -1554,43 +1513,7 @@ class Overlay:
             self.context.hide()
         self._history_title()
         self._follow_text()
-        self._render_targets()
         self.show_cached(self.result_of(title) if self.result_of else None)
-
-    def set_targets(self, chat, senders, current):
-        """某个会话的发言人名单（最近的在前）和当前回复对象；正看着它才重画。"""
-        self.targets[chat] = (list(senders), current)
-        if chat == self._shown:
-            self._render_targets()
-
-    def _render_targets(self):
-        """开关关着、或这个会话没有发言人（单聊），这一行就不出现。
-        重填下拉框时屏蔽信号，别把自己的填充当成用户挑的。"""
-        senders, current = self.targets.get(self._shown, ([], None))
-        visible = bool(senders) and settings.reply_target()
-        self.targetRow.setVisible(visible)
-        if not visible:
-            return
-        self.targetBox.blockSignals(True)
-        self.targetBox.clear()
-        self.targetBox.addItems(senders)
-        self.targetBox.setCurrentIndex(senders.index(current) if current in senders else 0)
-        self.targetBox.blockSignals(False)
-
-    def _on_target_selected(self, index):
-        """用户挑了回复对象。浏览别的会话时改的就是那个会话的对象——记录、候选也都按会话走，口径一致。"""
-        name = self.targetBox.itemText(index)
-        if not name:
-            return
-        senders, _ = self.targets.get(self._shown, ([], None))
-        self.targets[self._shown] = (senders, name)
-        self.set_status(lambda: T("按「{name}」重新生成…").format(name=name), "busy")
-        if self.on_target_change:
-            self.on_target_change(self._shown, name)
-
-    def at_prefix_enabled(self):
-        """填入时要不要带「@名字 」前缀（只记在界面上，不落盘）。"""
-        return self.atCheck.isChecked()
 
     def _follow_text(self):
         bind(self.chatFollow, ("跟随" if self._shown == self._chat else "浏览中") if self._chat else "")

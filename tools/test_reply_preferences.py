@@ -155,12 +155,9 @@ class PreferenceTests(unittest.TestCase):
         with patch.multiple(main, preferences=self.book, state=state, chats={"群": chat},
                             ov=Mock(), create=True), patch.object(main.settings, "reply_target", return_value=True):
             self.assertIsNone(main.preference_owner("群"))
-            main.on_target_change("群", "甲")
-            self.book.resume(main.preference_owner("群"))
-            self.assertEqual(self.book.active, ("wechat", "群", "甲"))
-            main.on_target_change("群", "乙")
+            chat["target"] = "甲"
+            self.assertIsNone(main.preference_owner("群"))
             self.assertIsNone(self.book.active)
-            self.assertEqual(main.preference_owner("群"), ("wechat", "群", "乙"))
 
     def test_pausing_discards_an_in_flight_style_reply(self):
         self.teach()

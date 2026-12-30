@@ -45,7 +45,6 @@ from app.i18n import T
 # history 里是 [(who, text, name)]，engine 只认 her/me，name 是群里的发言人（单聊/自己说的是 None）；
 # v0.3 起 history 是 (who, text, name, archive_id)，重启时从 data/archive/ 恢复最近 HISTORY_MAX 条；
 # 实际喂模型几条由设置里的「参考上下文」决定，更早的由长期记忆摘要 / 相关历史片段补。
-# senders：这个群里发过言的人，去重、最近的排最前；target：用户挑的回复对象（None = 跟着最近那个走）
 chats = {}
 state = {"area": None, "job": None, "hwnd": None, "chat": "",
          "backfill": False, "backfill_added": 0, "backfill_updated": 0,
@@ -86,24 +85,15 @@ def chat_of(title):
             data = get_memory().load(title)
             for m in data.get("messages", [])[-HISTORY_MAX:]:
                 chat["history"].append((m.get("who"), m.get("text"), m.get("name"), int(m.get("id") or 0)))
-            senders = []
-            for m in reversed(data.get("messages", [])):
-                name = m.get("name")
-                if m.get("who") == "her" and name and name not in senders:
-                    senders.append(name)
-            chat["senders"] = senders[:30]
+            chat["group"] = chatapps.group_archive(data.get("messages", []))
         except Exception:
             traceback.print_exc()  # 存档坏了不能影响正常聊天
     chats[title] = chat
     return chat
 
 
-def target_of(title):
-    """这个会话现在的回复对象：用户挑过且人还在就用它，否则用最近说话的那个；单聊没有发言人 → None。"""
-    chat = chat_of(title)
-    if chat["target"] in chat["senders"]:
-        return chat["target"]
-    return chat["senders"][0] if chat["senders"] else None
+def is_group(chat):
+    return bool(chat.get("group") or chat.get("senders") or chat.get("target"))
 
 
 def current_contact():
@@ -112,7 +102,7 @@ def current_contact():
     if not title or not app or title != state.get("chat") or not chatapps.is_chat(title, app):
         return None
     chat = chat_of(title)
-    return contact_scope(app, title, chat["senders"], chat["target"], settings.reply_target())
+    return None if is_group(chat) else contact_scope(app, title, [], None, False)
 
 
 def discard_profile_reply():
@@ -140,7 +130,7 @@ def open_profiles():
         if not dialog.chosen:
             return
         if not active or current_contact() != active or state.get("contact_epoch", 0) != epoch:
-            ov.set_status("会话或成员已切换，请重新确认画像", "warning")
+            ov.set_status("会话已切换，请重新确认画像", "warning")
             return
         fields = profiles.confirmed(active, dialog.chosen, expected=dialog.rows[dialog.chosen])
         # 用户只授权发送确认时可见的内容，编辑器打开期间文件被改动则重新选择。
@@ -159,11 +149,8 @@ def fill_reply(text):
         raise RuntimeError(T("输入区域尚不可用，请确认聊天窗口可见（不要最小化）"))
     if ov.current_chat() != state["chat"]:
         raise RuntimeError("会话已变化，请刷新")
-    chosen = target_of(ov.current_chat()) if settings.reply_target() else None
-    if chosen != ov.reply_recipient:
-        raise RuntimeError("回复对象已变化，请刷新")
-    if chosen and ov.at_prefix_enabled():
-        text = f"@{chosen} " + text  # 纯文本，微信不认成真正的 @，只是让群里看得出在跟谁说
+    if ov.reply_recipient or is_group(chats.get(state["chat"], {})) or chatapps.group_title(state["chat"]):
+        raise RuntimeError("仅支持私聊，请刷新")
     fill(state["hwnd"], state["area"], text)
 
 
@@ -288,13 +275,7 @@ def preference_owner(title):
     chat = chats.get(title)
     if not chat or not chatapps.is_chat(title, app):
         return None
-    member = chat.get("target")
-    if chat.get("senders"):
-        if not settings.reply_target() or not member or member not in chat["senders"]:
-            return None
-    elif member:
-        return None
-    return app, title, member or ""
+    return None if is_group(chat) else (app, title, "")
 
 
 def pause_preferences():
@@ -645,13 +626,14 @@ def start_analyze(title, msgs, *, profile=None, capture=None):
         ov.set_status(lambda name=settings.draft_provider_name():
                       f"{T('起草来源 ')}{name}{T(' 没填密钥，去设置里补上')}", "warning")
         return
-    target = target_of(title) if settings.reply_target() else None
-    if target and not guard.focus(msgs,target):
+    target = None
+    if (chatapps.group_title(title) or is_group(chats.get(title, {}))
+            or any(m[0] == "her" and len(m) > 2 and m[2] for m in msgs)):
         state["job"] = None
         chat_of(title)["result"] = None
         ov.set_busy(False)
         ov.invalidate_replies()
-        ov.set_status("未找到这位群成员的消息，请重新选择回复对象", "warning")
+        ov.set_status("当前版本仅支持私聊", "warning")
         return
     runtime.pool.prioritize()
     trace = timing.Trace(*capture) if capture else timing.Trace(time.monotonic())
@@ -706,6 +688,8 @@ def refresh_analysis(*, profile=None):
 
 
 def start_rebuild(title, messages, done):
+    if chatapps.group_title(title) or chatapps.group_archive(messages or []):
+        raise RuntimeError("当前版本仅支持私聊")
     if not settings.memory_enabled() or not settings.has_llm_key():
         raise RuntimeError("请先启用长期记忆并配置起草模型。")
     if state.get("backfill") or title in summary_jobs or title in review_jobs:
@@ -869,23 +853,6 @@ def set_backfill(on):
         stop_backfill()
 
 
-def on_target_change(title, name):
-    """用户挑了回复对象：记下来，这个会话里有对方的话就照新对象重跑一次。"""
-    state["contact_epoch"] = state.get("contact_epoch", 0) + 1
-    discard_profile_reply()
-    chat = chat_of(title)
-    chat["target"] = name
-    pause_preferences()
-    chat["result"] = None
-    ov.invalidate_replies()
-    if state.get("backfill"):
-        return
-    msgs = list(chat["history"])
-    if not any(m[0] == "her" for m in msgs):
-        return
-    start_analyze(title, msgs)
-
-
 def drain():
     """把子进程队列里攒的东西全收掉。"""
     global child
@@ -895,15 +862,18 @@ def drain():
         except queue.Empty:
             return
         kind = msg[0]
-        if kind == "nonchat" or (kind in ("chat", "lines", "backfill") and
-                                 not chatapps.is_chat(msg[1], state.get("app", "wechat"))):
+        if kind in ("lines", "backfill") and msg[1] != state["chat"]:
+            continue
+        blocked = kind in ("chat", "lines", "backfill") and (
+            not chatapps.is_chat(msg[1], state.get("app", "wechat"))
+            or is_group(chat_of(msg[1]))
+            or (kind != "chat" and any(w == "her" and n for w, n, *_ in msg[2])))
+        if kind == "nonchat" or blocked:
             state.update(chat="", area=None, job=None)
             pause_preferences()
             if state.get("backfill"):
                 stop_backfill()
             ov.leave_chat()
-            continue
-        if kind in ("lines", "backfill") and msg[1] != state["chat"]:
             continue
         if kind == "area":  # 只是窗口挪了位置，坐标跟着更新，别的什么都不用动
             state["area"] = msg[1]
@@ -984,13 +954,6 @@ def drain():
                          for m in data.get("messages", [])[-HISTORY_MAX:]),
                         maxlen=HISTORY_MAX,
                     )
-                    for item in snap:
-                        who, name = item[0], item[1]
-                        if who == "her" and name:
-                            if name in chat["senders"]:
-                                chat["senders"].remove(name)
-                            chat["senders"].insert(0, name)
-                    ov.set_targets(title, chat["senders"], target_of(title))
                     state["backfill_added"] = int(state.get("backfill_added") or 0) + added
                     state["backfill_updated"] = int(state.get("backfill_updated") or 0) + updated
                     if updated:
@@ -1087,11 +1050,6 @@ def drain():
             who, name, text = item[0], item[1], item[2]
             ts = item[3] if len(item) > 3 else None
             ov.log_message(who, text, name, timestamp=(ts[5:16] if ts else None), chat=title)
-            if who == "her" and name:  # 群里发过言的人，去重后最近的排最前
-                if name in chat["senders"]:
-                    chat["senders"].remove(name)
-                chat["senders"].insert(0, name)
-        ov.set_targets(title, chat["senders"], target_of(title))  # 显不显示这一行由悬浮窗按开关决定
         started_review = maybe_proofread(title) if old_batch_changed else False
         if not started_review:
             if old_batch_changed:
@@ -1233,7 +1191,7 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     child = dbg = None
     ov = Overlay(on_fill=fill_reply, on_toggle_capture=on_toggle_capture,
                  on_profiles=open_profiles,
-                 on_target_change=on_target_change, on_toggle_debug=set_debug,
+                 on_toggle_debug=set_debug,
                  on_language_changed=on_language_changed, on_refresh=refresh_analysis,
                  on_clear_archive=clear_archive, on_delete_archive=delete_archive, on_rebuild=start_rebuild, on_backfill_toggle=set_backfill,
                  result_of=lambda t: chats.get(t, {}).get("result"))
@@ -1265,6 +1223,9 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
             title = item["chat"]
             if chatapps.is_chat(title):
                 try:
+                    if chatapps.group_archive(get_memory().load(title)["messages"]):
+                        ov.after(80, next_chat)
+                        return
                     get_memory().repair(title)
                     if not maybe_proofread(title):
                         warm_semantics_bg(title)

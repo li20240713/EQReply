@@ -77,7 +77,18 @@ subscriptions serviceaccounts servicenotifications officialaccounts
 """.split())
 
 
+def group_title(title):
+    text = unicodedata.normalize("NFKC", title or "")
+    return bool(re.search(r"\(\d+\+?\)$", re.sub(r"[\s\u200b\ufeff]+", "", text)))
+
+
+def group_archive(messages):
+    return any(m.get("who") == "her" and m.get("name") for m in messages)
+
+
 def is_chat(title, app_key="wechat"):
+    if group_title(title):
+        return False
     if app_key != "wechat":
         return bool(title)
     text = unicodedata.normalize("NFKC",title or "").casefold()

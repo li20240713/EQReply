@@ -228,8 +228,8 @@ def draft_base_url() -> str:
 
 
 def reply_target() -> bool:
-    """群聊指定回复对象：开了才在界面上选回复给谁、才把对象喂给模型。默认关。"""
-    return bool(_read("reply_target", False))
+    """旧配置兼容，当前版本只处理私聊。"""
+    return False
 
 
 def thinking() -> bool:
@@ -379,7 +379,6 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
         "draft_provider": draft,
         "draft_model": keep(draft_model_text, "draft_model"),
         "draft_base_url": keep(draft_base_url_text, "draft_base_url"),
-        "reply_target": flag(reply_target_on, reply_target),
         "thinking": flag(thinking_on, thinking),
         "check_update": flag(check_update_on, check_update),
         "debug_view": flag(debug_view_on, debug_view),
@@ -470,7 +469,7 @@ if __name__ == "__main__":
             assert v2["persona"] == "## 我平时怎么说话\n话少，基本不用标点"
             assert v2["context_note"] == "朋友" and v2["context"] == 10
             assert "relationship" not in v2 and "style" not in v2
-            assert v2["reply_target"] is True and v2["draft_model"] == "deepseek-flash"
+            assert not reply_target() and v2["draft_model"] == "deepseek-flash"
             assert v2["lang"] == "zh"
             assert persona() == v2["persona"] and context_note() == "朋友"
 

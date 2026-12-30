@@ -33,7 +33,7 @@ class ContactDialog(QDialog):
         heading.setTextFormat(Qt.TextFormat.PlainText)
         heading.setWordWrap(True)
         heading.setText(T("当前对象　") + active.description if active else
-                        T("仅管理本地画像。新建或使用时请打开私聊，或在群聊中明确选择回复对象。"))
+                        T("仅管理本地画像。新建或使用时请打开私聊。"))
         root.addWidget(heading)
         self.picker = QComboBox()
         self.picker.setAccessibleName(T("选择已有画像或新建"))
@@ -55,7 +55,7 @@ class ContactDialog(QDialog):
         root.addLayout(form)
         hint = QLabel(T("保存到本机 data/contact_profiles.json，独立于聊天存档。"
                       "请核对对象，点击「本次使用并刷新」会把所选四项资料交给当前起草模型一次。"
-                      "不会自动发送消息。自动起草、切换会话或成员都不会沿用画像。"))
+                      "不会自动发送消息。自动起草、切换会话都不会沿用画像。"))
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#526a5e;")
         root.addWidget(hint)

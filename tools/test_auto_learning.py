@@ -108,7 +108,7 @@ class AutoLearning(unittest.TestCase):
         group=("模拟甲",chat,[self.sent],("her","甲","最近怎样"),time.monotonic(),[("her","最近怎样","甲")],[])
         self.assertFalse(main.learn_live(*group))
         chat["target"]="甲"
-        self.assertTrue(main.learn_live(*group))
+        self.assertFalse(main.learn_live(*group))
         main.state["chat"]="模拟乙"
         self.assertFalse(main.learn_live(*group))
         self.assertFalse(self.book.stats(self.owner))

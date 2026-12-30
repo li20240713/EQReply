@@ -194,7 +194,10 @@ class ArchiveWindow(QDialog):
         title = self.chatBox.currentData()
         busy = title in self.rebuilding
         self.summaryLabel.setText(T("正在重建摘要…") if busy else T("长期记忆摘要"))
+        from . import chatapps
         self.rebuildButton.setEnabled(bool(title and self.on_rebuild and not busy
+                                           and not chatapps.group_title(title)
+                                           and not chatapps.group_archive((self._data or {}).get("messages", []))
                                            and (self._data or {}).get("messages")))
 
     def _rebuilt(self, title, status):

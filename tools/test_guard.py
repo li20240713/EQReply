@@ -74,13 +74,14 @@ class ReplyChecks(unittest.TestCase):
     def test_wrong_recipient(self):
         ui=Mock(reply_recipient='小乔')
         ui.current_chat.return_value='班级群'
-        with patch.object(main,'ov',ui,create=True), patch.object(main,'state',dict(hwnd=1,area=1,chat='班级群')), patch.object(main.settings,'reply_target',return_value=True), patch.object(main,'target_of',return_value='阿文'), patch.object(main,'fill') as send:
+        with patch.object(main,'ov',ui,create=True), patch.object(main,'state',dict(hwnd=1,area=1,chat='班级群')), patch.object(main.settings,'reply_target',return_value=True), patch.object(main,'fill') as send:
             with self.assertRaises(RuntimeError):
                 main.fill_reply('在吗')
             send.assert_not_called()
             ui.reply_recipient='阿文'
-            main.fill_reply('在吗')
-            send.assert_called_once_with(1,1,'@阿文 在吗')
+            with self.assertRaises(RuntimeError):
+                main.fill_reply('在吗')
+            send.assert_not_called()
 
 class ExtraChecks(unittest.TestCase):
     def test_other_emergency_messages(self):

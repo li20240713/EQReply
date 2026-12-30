@@ -33,7 +33,7 @@ class PreferenceDialog(QDialog):
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
         title.setText(" · ".join(v for v in (*owner[1:], T(SCENES.get(kind, "当前场景不学习"))) if v)
-                      if owner else T("请打开当前私聊或在群聊中明确选择一位成员。"))
+                      if owner else T("请打开当前私聊。"))
         root.addWidget(title)
         if automatic is not None:
             self.mode = QComboBox()
@@ -42,7 +42,7 @@ class PreferenceDialog(QDialog):
             root.addWidget(self.mode)
         hint = QLabel(T("默认暂停。只学习主动确认的最终版本，复制和填入均不计入。"
                       "同一对象、同一场景满 {count} 条后，起草模型会收到数字统计和固定语气词。"
-                      "本功能不另存样例原文。切换会话或成员后需重新开启。").format(count=MIN_SAMPLES))
+                      "本功能不另存样例原文。切换会话后需重新开启。").format(count=MIN_SAMPLES))
         hint.setWordWrap(True)
         root.addWidget(hint)
         self.hint = hint
