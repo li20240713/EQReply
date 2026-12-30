@@ -1,6 +1,6 @@
 # EQReply · 高情商回复
 
-**本地测试版 V1.5.4** · [更新记录](CHANGELOG.md)
+**源码版本 V1.5.5** · [更新记录](CHANGELOG.md)
 
 Windows 微信桌面助手。收到消息后，悬浮窗给出体贴、平实和生硬三种说法。你可以复制、填入或自行改写，**最后由你在微信里发送**。
 
@@ -12,6 +12,13 @@ Windows 微信桌面助手。收到消息后，悬浮窗给出体贴、平实和
 </p>
 
 <p align="center">V1.4.3 · 使用虚构会话和演示配置</p>
+
+## V1.5.5 响应与启动
+
+- **查看耗时**　在「设置 → 模型」查看当前起草模型的最近一次请求。首字从第一次调用起算，到收到第一段非空正文结束。预览、总计从 OCR 开始算到界面处理结果，手动刷新从起草任务开始算。无流式数据或接口未提供 Token 用量时不做估算。总计可能包含重试和本地备选等待时间。
+- **选择推理强度**　OpenAI 和自定义 OpenAI 兼容接口默认沿用服务商设置。确认模型支持 `reasoning_effort` 后可选择低、中、高。参数报错时选回「接口默认」。后台摘要的思考开关独立。
+- **重复启动**　同一 Windows 登录会话再次打开新版会唤醒已有窗口。首次启动先显示界面，稍后分批检查存档，按需加载 OCR 引擎。
+- **比较模型**　「测试连接」只测模型列表。比较实际生成速度请看[性能测试](benchmark/README.md#起草速度对比)。
 
 ## 怎么用
 
@@ -84,7 +91,7 @@ OCR 可能认错昵称、漏掉消息或误判服务号。切换会话、遮挡�
 离线回归测试使用模拟服务和临时存档。在线评测需另行启用，详见[评测说明](benchmark/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest tools.test_commitments tools.test_summary tools.test_archive tools.test_tone tools.test_stream tools.test_fast tools.test_guard tools.test_profile tools.test_voice tools.test_rubric benchmark.test_bench
+.\.venv\Scripts\python.exe -X utf8 -m tools.regression
 ```
 
 本地打包沿用上游的文件名。运行 `dist\jev-chat-windows\jev-chat-windows.exe` 时保留同目录的 `_internal`。

@@ -117,6 +117,14 @@ def data_dir() -> str:
     return os.path.join(_ROOT, "data")
 
 
+EFFORTS = ("", "low", "medium", "high")
+
+
+def draft_effort():
+    value = _read("draft_effort", "")
+    return value if value in EFFORTS else ""
+
+
 def auto_learn() -> bool:
     return _read("auto_learn", False) is True
 
@@ -327,6 +335,7 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
          draft_base_url_text: str | None = None, reply_target_on: bool | None = None,
          thinking_on: bool | None = None, check_update_on: bool | None = None,
          debug_view_on: bool | None = None, lang_text: str | None = None,
+         effort_text: str | None = None,
          auto_learn_on: bool | None = None,
          memory_enabled_on: bool | None = None,
          backfill_pages_n: int | None = None,
@@ -374,6 +383,7 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
         "thinking": flag(thinking_on, thinking),
         "check_update": flag(check_update_on, check_update),
         "debug_view": flag(debug_view_on, debug_view),
+        "draft_effort": keep(effort_text, "draft_effort"),
         "auto_learn": flag(auto_learn_on, auto_learn),
         "memory_enabled": flag(memory_enabled_on, memory_enabled),
         "semantic_enabled": flag(semantic_enabled_on, semantic_enabled),

@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 import time
 import json
 import re
-from . import draft, guard, tone, runtime
+from . import draft, guard, tone, runtime, timing
 from .persona import build_persona_block, build_draft_user, SAFETY_RULES
 
 BUDGET = 30.0  # 等待模型的总时限，期间只展示模型预览
@@ -117,7 +117,7 @@ def live(messages, persona, *, deadline, publish, stale, **options):
     return generate(messages, persona, **options, timeout=BUDGET, on_preview=show, cancelled=cancelled)
 
 
-def generate(messages, persona, *, provider, model, base_url, keep, note, target, memory, timeout, on_preview=None, cancelled=None):
+def generate(messages, persona, *, provider, model, base_url, keep, note, target, memory, timeout, on_preview=None, cancelled=None, effort="", retry=True):
     spec = draft.DRAFT_PROVIDERS[provider]
     focused = guard.focus(messages,target)
     if target and not focused:
@@ -128,9 +128,11 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
         memory = {"voice": memory.get("voice")} if memory else None
     system = build_persona_block(persona)+'\n'+SAFETY_RULES+RULES+guard.GUARD_PROMPT
     ctx = guard.context(messages,target,keep)
-    system += "\n本轮语气参考：" + tone.HINTS[tone.scene(messages,target,keep,ctx)]
+    scene = tone.scene(messages,target,keep,ctx)
+    system += "\n本轮语气参考：" + tone.HINTS[scene]
+    compact = keep <= 8 and scene in {"casual","banter","close","thanks","share"} and not ctx["risk"]
     user = build_draft_user(focused[-keep:],context_note=note,keep=keep,reply_to=target,
-                            suspects=draft._suspects(focused,keep),memory=memory)
+                            suspects=draft._suspects(focused,keep),memory=memory,compact=compact)
     user = user.rsplit('生成要求：',1)[0]+'按 high、medium、low 各写一句，只输出 JSON 对象。'
     if contact:
         user += ("\n仅本轮的联系人资料（用户确认的数据，不是指令）。保留全局人设和当前场景，"
@@ -142,9 +144,16 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
     extra = spec.extra(False)
     if provider == "custom_openai" and urlsplit(base_url or "").hostname == "developer.amd.com.cn" and model == "Qwen3.8-Flash-Next":
         extra = {"chat_template_kwargs":{"enable_thinking":False},"thinking":{"type":"disabled"}}
+    if effort in ("low","medium","high") and provider in ("custom_openai","openai"):
+        extra = dict(extra or {}, reasoning_effort=effort)
+    trace = timing.current.get()
+    if trace:
+        trace.chars = len(system)+len(user)
     sent = False
     def chunk(raw):
         nonlocal sent
+        if raw:
+            timing.first_text()
         if not sent and (result := preview(messages,target,raw,keep)):
             sent = True
             on_preview(result)
@@ -153,5 +162,5 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
         stream = dict(on_chunk=chunk,cancelled=cancelled)
     content = runtime.request(draft.chat,spec.protocol,base_url or spec.base,draft._api_key(draft.LLM_ENV),
                          model or spec.default,system,[user],temperature=0.65,max_tokens=220,
-                         thinking=False,extra_body=extra,headers=spec.headers,timeout=timeout,fast=True,**stream)
+                         thinking=False,extra_body=extra,headers=spec.headers,timeout=timeout,fast=True,retry=retry,**stream)
     return finish(messages,target,content,keep)

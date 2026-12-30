@@ -32,7 +32,7 @@ jobs:
       - name: 离线回归测试
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -X utf8 -m unittest tools.test_commitments tools.test_summary tools.test_archive tools.test_tone tools.test_stream tools.test_fast tools.test_guard tools.test_profile tools.test_voice tools.test_rubric benchmark.test_bench
+        run: python -X utf8 -m tools.regression
 
       - name: 检查 OCR 运行环境
         run: python -X utf8 -c "from app.ocr import _RapidOcrEngine; _RapidOcrEngine()"

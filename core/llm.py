@@ -62,6 +62,20 @@ def _fast_client(base_url, key, headers, timeout):
                          timeout=timeout, max_retries=0)
 
 
+def _capture_usage(response):
+    if not __package__:
+        return
+    from .timing import current
+    trace = current.get()
+    usage = getattr(response, "usage", None)
+    if trace and usage is not None:
+        details = getattr(usage, "completion_tokens_details", None)
+        counts = (getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None),
+                  getattr(details, "reasoning_tokens", None))
+        if any(type(n) is int for n in counts):
+            trace.tokens = tuple(n if type(n) is int else None for n in counts)
+
+
 def _openai(base_url, api_key, model, system, user_turns, temperature, max_tokens,
             extra_body, headers, timeout, fast=False, on_chunk=None, cancelled=None) -> str:
     import openai
@@ -78,6 +92,7 @@ def _openai(base_url, api_key, model, system, user_turns, temperature, max_token
             text = ""
             try:
                 for event in resp:
+                    _capture_usage(event)
                     if cancelled and cancelled():
                         return ""
                     if event.choices and (part := event.choices[0].delta.content):
@@ -88,6 +103,7 @@ def _openai(base_url, api_key, model, system, user_turns, temperature, max_token
                 resp.close()
     except Exception as exc:
         _fail(exc, "起草")
+    _capture_usage(resp)
     return resp.choices[0].message.content or ""
 
 

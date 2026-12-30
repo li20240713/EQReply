@@ -23,7 +23,7 @@ from app import i18n, settings
 from app.version import VERSION
 from core.rubric import LABELS, ordered
 import time
-from core import jev_client, llm, providers, runtime
+from core import jev_client, llm, providers, runtime, timing
 from core.questions import CHOICE_LABELS
 from app.i18n import LANGUAGES, PERSONA_PLACEHOLDER, T, bind
 
@@ -810,8 +810,17 @@ class Overlay:
             "写那三条候选。OpenAI / Anthropic / Gemini 三种接口都走各自官方 SDK。"
             "默认 DeepSeek 官网直连，国内最快。"
         ))
+        effort_row = QHBoxLayout()
+        self.effortLabel = _tlabel("实时推理强度",13)
+        effort_row.addWidget(self.effortLabel,1)
+        self.effortBox = ComboBox()
+        self.effortBox.addItems([T(x) for x in ("接口默认","低","中","高")])
+        self.effortBox.setToolTip(T("仅用于兼容 reasoning_effort 的模型。参数报错时选接口默认。"))
+        effort_row.addWidget(self.effortBox)
+        box.addLayout(effort_row)
         self.healthLabel = _label("", 12, _MUTED)
         self.healthLabel.setWordWrap(True)
+        self.healthLabel.setToolTip(T("首字从发起请求计时；预览和总计从消息识别开始计时。无数据时显示横线。"))
         box.addWidget(self.healthLabel)
         self.healthTimer = QTimer(self.healthLabel)
         self.healthTimer.timeout.connect(self._refresh_health)
@@ -979,6 +988,10 @@ class Overlay:
         custom = self._provider_of(self.draft) in providers.CUSTOM
         self.baseLabel.setVisible(custom)
         self.baseEdit.setVisible(custom)
+        if hasattr(self, "effortBox"):
+            supported = self._provider_of(self.draft) in ("custom_openai","openai")
+            self.effortBox.setVisible(supported)
+            self.effortLabel.setVisible(supported)
 
     def _refresh_health(self):
         if self.healthLabel.isVisible():
@@ -986,7 +999,8 @@ class Overlay:
             spec = providers.DRAFT_PROVIDERS[provider]
             url = self.baseEdit.text().strip() if provider in providers.CUSTOM else spec.base
             key = (url or "", self.draft.modelBox.text().strip() or spec.default)
-            self.healthLabel.setText(runtime.pool.report(key))
+            trace = timing.latest.get(key)
+            self.healthLabel.setText(runtime.pool.report(key) + ("\n" + trace.report() if trace else ""))
 
     def _fetch_models(self, group):
         """「获取模型」：拿填的 key（没填就拿存的）去问接口，网络调用丢后台线程。"""
@@ -1084,6 +1098,8 @@ class Overlay:
             self._archiveWin.retranslate()
         self._update_persona_count()  # 字数文案跟着换语言；占位模板由 bind 重放
         self._refresh_chips()         # 首页的人设/上下文胶囊跟着换语言
+        for i, label in enumerate(("接口默认","低","中","高")):
+            self.effortBox.setItemText(i, T(label))
         self._refresh_history_text()
 
     def _edit_persona(self):
@@ -1132,6 +1148,7 @@ class Overlay:
         self._refresh_chips()
         self.targetSwitch.setChecked(settings.reply_target())
         self.learnSwitch.setChecked(settings.auto_learn())
+        self.effortBox.setCurrentIndex(settings.EFFORTS.index(settings.draft_effort()))
         self._set_group(self.jev, settings.jev_provider(), settings.jev_model())
         self._set_group(self.draft, settings.draft_provider(), settings.draft_model())
         self.baseEdit.setText(settings.draft_base_url())
@@ -1175,6 +1192,7 @@ class Overlay:
                           draft_model_text=self.draft.modelBox.text().strip(),
                           draft_base_url_text=base,
                           reply_target_on=self.targetSwitch.isChecked(),
+                          effort_text=settings.EFFORTS[self.effortBox.currentIndex()],
                           auto_learn_on=self.learnSwitch.isChecked(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
@@ -1667,6 +1685,16 @@ class Overlay:
 
     def after(self, ms, fn):
         QTimer.singleShot(ms, fn)
+
+    def first_paint(self):
+        self.app.processEvents()
+
+    def wake(self):
+        if self.win.isMinimized():
+            self.win.showNormal()
+        self.win.show()
+        self.win.raise_()
+        self.win.activateWindow()
 
     def run(self):
         self.app.exec()

@@ -218,7 +218,7 @@ def rhythm_hint(samples: list[str]) -> str:
 def build_draft_user(messages: list, context_note: str = "", keep: int = 20,
                      reply_to: str | None = None, guidance: str | None = None,
                      suspects: list[str] | tuple[str, ...] = (),
-                     memory: dict | None = None) -> str:
+                     memory: dict | None = None, compact=False) -> str:
     """起草 user prompt：场景备注 → 最近 keep 条对话（最新高亮）→ 注入提醒 →
     真实样本 / 回复对 → 群聊对象 → Jev 判断参考 → 生成要求。
 
@@ -266,7 +266,7 @@ def build_draft_user(messages: list, context_note: str = "", keep: int = 20,
 
     if memory and memory.get("voice"):
         parts.append("我在类似情况下怎么回（本地统计）："+memory["voice"])
-    samples = clean_style_samples(messages)
+    samples = [] if compact else clean_style_samples(messages)
     if samples:
         hint = rhythm_hint(samples)
         if hint:
@@ -276,7 +276,7 @@ def build_draft_user(messages: list, context_note: str = "", keep: int = 20,
             + "\n".join(f"- {s}" for s in samples)
         )
 
-    pairs = extract_reply_pairs(messages, keep=keep)
+    pairs = [] if compact else extract_reply_pairs(messages, keep=keep)
     if pairs:
         pair_lines = []
         for i, (her, me) in enumerate(pairs, 1):

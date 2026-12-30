@@ -7,15 +7,6 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-try:  # RapidOCR 3.x（PP-OCRv6 模型，2026 起默认）
-    from rapidocr import RapidOCR as _RapidOCR3
-except Exception:  # 旧环境回退：rapidocr-onnxruntime 1.4.x
-    _RapidOCR3 = None
-try:
-    from rapidocr_onnxruntime import RapidOCR as _RapidOCR2
-except Exception:
-    _RapidOCR2 = None
-
 from app.chatapps import DEFAULT, ChatApp
 
 _ENGINES: dict = {}   # backend name -> engine, shared per process
@@ -31,6 +22,14 @@ class _RapidOcrEngine:
     也保留旧包回退，方便在没装 v3 的环境里跑测试。"""
 
     def __init__(self):
+        try:  # RapidOCR 3.x（PP-OCRv6 模型，2026 起默认）
+            from rapidocr import RapidOCR as _RapidOCR3
+        except Exception:  # 旧环境回退：rapidocr-onnxruntime 1.4.x
+            _RapidOCR3 = None
+        try:
+            from rapidocr_onnxruntime import RapidOCR as _RapidOCR2
+        except Exception:
+            _RapidOCR2 = None
         if _RapidOCR3 is not None:
             self._v3 = True
             self._e = _RapidOCR3(params={

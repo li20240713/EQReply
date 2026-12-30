@@ -120,7 +120,9 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                         # 向上滚时整屏可能没有时间线；别拿上一帧（更晚）的时间兜底，
                         # 交给 main 按相邻时间线近似。正常采集才沿用上一帧时间。
                         reader.last_known_ts = None
+                    ocr_start = time.monotonic()
                     lines = reader.read(full[y0:y1, x0:x1], bg)
+                    ocr_ms = (time.monotonic()-ocr_start)*1000
                     new = reader.new_lines(lines)
                     anchor = live_anchor(previous, title, lines, new)
                     previous = (title, lines[-1][:3]) if lines and not backfilling and lines[-1][0] == "her" else None
@@ -134,7 +136,7 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                             last_backfill_sig = sig
                     elif new:
                         last_backfill_sig = None
-                        q.put(("lines", title, new, rect, anchor, time.monotonic()))
+                        q.put(("lines", title, new, rect, anchor, time.monotonic(), ocr_start, ocr_ms))
                 if debug_on.is_set():
                     q.put(("debug", _packet(full, area, title, reader, lines)))
         except Exception:

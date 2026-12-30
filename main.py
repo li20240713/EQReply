@@ -7,6 +7,7 @@
 两个模型（判断 Jev / 起草语言模型）的来源和 key 在独立设置页填写，不用改代码。IDE 里直接 Run。
 """
 import ctypes
+import sys
 import multiprocessing
 import os
 import queue
@@ -15,7 +16,15 @@ import time
 import traceback
 from collections import deque
 
-from core import runtime
+instance = None
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    from app.instance import Instance
+    instance = Instance(r"Local\EQReply.StartupTest") if "--startup-check" in sys.argv else Instance()
+    if not instance.primary:
+        raise SystemExit(0)
+
+from core import runtime, timing
 from app import settings, update, worker, chatapps
 from app.capture import find_chat_hwnd
 from app.fill import fill
@@ -500,12 +509,16 @@ def analyze_bg(job):
     if not draft_slots.acquire(timeout=0.3):
         results.put((job, "error", "模型繁忙"))
         return
+    trace = job.setdefault("trace", timing.Trace(time.monotonic()))
+    token = timing.current.set(trace)
     try:
+        trace.preparation = time.monotonic()
         msgs, target = job["msgs"], job["target"]
         if target:
             memory = {"voice":voice_profile(guard.focus(msgs,target),target)} if settings.memory_enabled() else None
         else:
             memory = prepare_memory(job["title"], msgs, target, keep=job["keep"])
+        trace.prepared = time.monotonic()
         if state["job"] is not job or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch:
             return
         if (job.get("style_hint") and preferences and preferences.active
@@ -517,17 +530,21 @@ def analyze_bg(job):
             threading.Thread(target=insight_bg, args=(job,memory), daemon=True).start()
         if job.get("profile"):
             memory = dict(memory or {}, contact=job["profile"])
+        provider, model, base = settings.draft_provider(), settings.draft_model(), settings.draft_base_url()
+        spec = fast.draft.DRAFT_PROVIDERS.get(provider)
+        if spec:
+            job["route"] = (base or spec.base or "", model or spec.default)
         reply = fast.live(msgs, settings.persona(), deadline=job["deadline"],
                               stale=lambda: state["job"] is not job or job.get("expired", False) or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch,
                               publish=lambda v: results.put((job, "preview", v)),
-                              provider=settings.draft_provider(),
-                              model=settings.draft_model(), base_url=settings.draft_base_url(),
+                              provider=provider, model=model, base_url=base, effort=settings.draft_effort(),
                               keep=job["keep"], note=settings.context_note(), target=target,
                               memory=memory)
         results.put((job, "reply", reply))
     except Exception as exc:
         results.put((job, "error", runtime.message(exc)))
     finally:
+        timing.current.reset(token)
         draft_slots.release()
 
 
@@ -561,6 +578,8 @@ def process_replies():
             if not job.get("shown"):
                 job["preview"] = value
                 if title == ov.current_chat():
+                    if job.get("trace"):
+                        job["trace"].preview = time.monotonic()
                     ov.preview_reply(value["best_reply"])
             continue
         if kind == "insight":
@@ -603,6 +622,8 @@ def process_replies():
             ov.show(value)
         else:
             ov.set_busy(False)
+    if job and job.get("shown") and job.get("route") and job["trace"].finished is None:
+        job["trace"].finish(job["route"])
     if job and (job.get("style_hint") or job.get("auto_hint")):
         # 同名标题可能再次出现，使用偏好起草的结果不按标题缓存。
         chat_of(job["title"])["result"] = None
@@ -615,7 +636,7 @@ def check_update_bg():
         update_result.put(r)
 
 
-def start_analyze(title, msgs, *, profile=None):
+def start_analyze(title, msgs, *, profile=None, capture=None):
     if state.get("backfill"):
         return  # 补录历史期间不触发模型，避免把旧消息当新消息回复
     if not settings.has_llm_key():
@@ -633,7 +654,8 @@ def start_analyze(title, msgs, *, profile=None):
         ov.set_status("未找到这位群成员的消息，请重新选择回复对象", "warning")
         return
     runtime.pool.prioritize()
-    job = dict(running=True, epoch=runtime.pool.epoch, title=title, msgs=msgs, rev=chat_of(title)["rev"], target=target,
+    trace = timing.Trace(*capture) if capture else timing.Trace(time.monotonic())
+    job = dict(trace=trace, running=True, epoch=runtime.pool.epoch, title=title, msgs=msgs, rev=chat_of(title)["rev"], target=target,
                keep=context_window.choose(msgs, target, settings.context()),
                deadline=time.monotonic()+fast.BUDGET, answers={})
     if profile:
@@ -990,7 +1012,7 @@ def drain():
                 ov.set_status("补录时存档失败，请检查 data/archive 是否可写", "warning")
             continue
         _, title, new, area = msg[:4]
-        anchor, observed = msg[4:] if len(msg) == 6 else (None, 0)
+        anchor, observed = msg[4:6] if len(msg) >= 6 else (None, 0)
         state["area"] = area
         chat = chat_of(title)
         prior = list(chat["history"]) if anchor else []
@@ -1084,7 +1106,7 @@ def drain():
             learned = learn_live(title, chat, new, anchor, observed, prior, candidates)
         if new[-1][0] == "her":  # 只有对方最新说话才值得分析
             msgs = list(chat["history"])
-            start_analyze(title, msgs)
+            start_analyze(title, msgs, capture=msg[6:8] or None)
         else:
             state["job"] = None
             ov.set_busy(False)
@@ -1132,6 +1154,8 @@ def _auto_scroll_tick():
 
 def tick():
     try:
+        if instance and instance.requested():
+            ov.wake()
         drain()
         _auto_scroll_tick()
         while not update_result.empty():
@@ -1191,7 +1215,6 @@ def _sanitize_proxy_env() -> None:
 
 if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本文件，没这行就无限套娃开进程
     _sanitize_proxy_env()
-    multiprocessing.freeze_support()  # 打包成 exe 后 spawn 出来的子进程会重跑一遍 exe，没这行就无限弹界面
     # 桌面启动器可能保留旧的环境变量，优先使用设置页写入的当前用户值。
     import winreg
     for key in (settings.LLM_ENV, settings.JEV_ENV):
@@ -1202,7 +1225,6 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
                     os.environ[key] = saved
         except OSError:
             pass
-    threading.Thread(target=lambda: __import__("openai"), daemon=True).start()
     ctypes.windll.user32.SetProcessDPIAware()
     q = multiprocessing.Queue()
     capture_on = multiprocessing.Event()  # 父子进程共用的开关，置位=采集
@@ -1216,21 +1238,43 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
                  on_clear_archive=clear_archive, on_delete_archive=delete_archive, on_rebuild=start_rebuild, on_backfill_toggle=set_backfill,
                  result_of=lambda t: chats.get(t, {}).get("result"))
     ov.bind_preferences(open_preferences)
-    # 启动时就把「已经攒够但还没摘要」的存档补上；不依赖微信窗口是否开着/是否有新消息。
-    if settings.memory_enabled():
+    ov.first_paint()
+    if "--startup-check" in sys.argv:
+        # Offline smoke test: exercise the packaged UI without capture, updates or model calls.
+        ov.open_settings()
+        ov.first_paint()
+        ov.after(250, ov.app.quit)
+        ov.run()
+        instance.close()
+        raise SystemExit(0)
+    threading.Thread(target=lambda: __import__("openai"), daemon=True).start()
+    def resume_archives():
+        if not settings.memory_enabled():
+            return
         try:
-            for item in get_memory().list_chats():
-                if not chatapps.is_chat(item["chat"]):
-                    continue
+            pending = iter(get_memory().list_chats())
+        except Exception:
+            return
+
+        def next_chat():
+            if runtime.pool.closed or not settings.memory_enabled():
+                return
+            item = next(pending, None)
+            if item is None:
+                return
+            title = item["chat"]
+            if chatapps.is_chat(title):
                 try:
-                    get_memory().repair(item["chat"])  # 旧存档：按相邻时间线补时间
+                    get_memory().repair(title)
+                    if not maybe_proofread(title):
+                        warm_semantics_bg(title)
+                        maybe_summarize(title)
                 except Exception:
                     traceback.print_exc()
-                if not maybe_proofread(item["chat"]):
-                    warm_semantics_bg(item["chat"])
-                    maybe_summarize(item["chat"])
-        except Exception:
-            traceback.print_exc()
+            ov.after(80, next_chat)
+        next_chat()
+
+    ov.after(1500, resume_archives)
     try:
         state["hwnd"], found = find_chat_hwnd()
         state["app"] = found.key
@@ -1250,6 +1294,7 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     try:
         ov.run()
     finally:
+        instance.close()
         runtime.pool.invalidate(close=True)
         if child is not None:
             child.terminate()

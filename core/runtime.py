@@ -136,6 +136,7 @@ pool = Scheduler()
 
 def request(call, protocol, base_url, api_key, model, system, user_turns, **opts):
     live = opts.get("fast",False)
+    retry = opts.pop("retry",True)
     key = (base_url or "",model)
     epoch = pool.epoch
     cancel = opts.get("cancelled") or (lambda: False)
@@ -161,13 +162,16 @@ def request(call, protocol, base_url, api_key, model, system, user_turns, **opts
                     if pool.health.get(key,(0,0))[1] > time.monotonic():
                         raise Cooling("接口冷却中，请稍后刷新")
             try:
+                if live:
+                    from . import timing
+                    timing.begin_request()
                 result = call(protocol,base_url,api_key,model,system,user_turns,**opts)
                 if not result and opts.get("on_chunk") and not received and not stale():
                     raise ValueError("empty stream")
             except Exception as exc:
                 code = category(exc)
                 elapsed = time.monotonic()-start
-                if live and not attempt and not received and not stale() and elapsed < 20:
+                if live and retry and not attempt and not received and not stale() and elapsed < 20:
                     if opts.get("on_chunk") and (code in (400,422) or str(exc)=="empty stream"):
                         opts.pop("on_chunk")
                     elif code in TRANSIENT:
