@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 import time
 import json
 import re
-from . import draft, guard, tone
+from . import draft, guard, tone, runtime
 from .persona import build_persona_block, build_draft_user, SAFETY_RULES
 
 BUDGET = 4.5
@@ -111,10 +111,10 @@ def live(messages, persona, *, deadline, publish, stale, **options):
         if not stale() and time.monotonic() < deadline:
             publish(value)
     def cancelled():
-        return stale() or time.monotonic() >= deadline + 3
+        return stale()
     if stale() or time.monotonic() >= deadline:
         raise TimeoutError
-    return generate(messages, persona, **options, timeout=7, on_preview=show, cancelled=cancelled)
+    return generate(messages, persona, **options, timeout=30, on_preview=show, cancelled=cancelled)
 
 
 def generate(messages, persona, *, provider, model, base_url, keep, note, target, memory, timeout, on_preview=None, cancelled=None):
@@ -149,9 +149,9 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
             sent = True
             on_preview(result)
     stream = {}
-    if on_preview and provider == "custom_openai" and urlsplit(base_url or "").hostname == "developer.amd.com.cn":
+    if on_preview and spec.protocol == "openai":
         stream = dict(on_chunk=chunk,cancelled=cancelled)
-    content = draft.chat(spec.protocol,base_url or spec.base,draft._api_key(draft.LLM_ENV),
+    content = runtime.request(draft.chat,spec.protocol,base_url or spec.base,draft._api_key(draft.LLM_ENV),
                          model or spec.default,system,[user],temperature=0.65,max_tokens=220,
                          thinking=False,extra_body=extra,headers=spec.headers,timeout=timeout,fast=True,**stream)
     return finish(messages,target,content,keep)

@@ -160,6 +160,10 @@ def desktop():
     modules["PySide6.QtCore"].Signal = Signal
     with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", Mock(), create=True), \
             patch("socket.socket.connect", side_effect=AssertionError("禁止联网")):
+        # Real Qt modules cached by earlier suites must not use the fake QObject.
+        for name in ("main", "app.overlay", "app.archivewin", "app.preferencewin",
+                     "app.contactwin", "app.worker", "app.ocr"):
+            sys.modules.pop(name, None)
         yield importlib.import_module("main")
 
 
@@ -431,10 +435,20 @@ class WiringTests(unittest.TestCase):
         self.ui.preview_reply.assert_not_called()
         self.ui.set_busy.assert_called_with(False)
 
+    def test_expired_reply_never_offered(self):
+        self.main.start_analyze("演示", self.chat["history"])
+        job = self.state["job"]
+        job["deadline"] = self.main.time.monotonic() - 26
+        self.main.process_replies()
+        self.assertTrue(job["expired"])
+        self.main.results.put((job, "reply", {"candidates":["过期"], "local":[]}))
+        self.main.process_replies()
+        self.ui.offer_late.assert_not_called()
+
     def test_late_reply_does_not_replace_cache(self):
         self.main.start_analyze("演示", self.chat["history"])
         job = self.state["job"]
-        job["deadline"] = 0
+        job["deadline"] = self.main.time.monotonic() - 0.1  # 刚过展示时间，仍在 30 秒内
         self.main.process_replies()
         visible = self.chat["result"]
         self.main.results.put((job, "reply", {"candidates":["迟到"], "local":[]}))

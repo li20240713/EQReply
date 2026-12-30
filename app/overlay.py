@@ -22,7 +22,8 @@ from qfluentwidgets import (
 from app import i18n, settings
 from app.version import VERSION
 from core.rubric import LABELS, ordered
-from core import jev_client, llm, providers
+import time
+from core import jev_client, llm, providers, runtime
 from core.questions import CHOICE_LABELS
 from app.i18n import LANGUAGES, PERSONA_PLACEHOLDER, T, bind
 
@@ -800,6 +801,12 @@ class Overlay:
             "写那三条候选。OpenAI / Anthropic / Gemini 三种接口都走各自官方 SDK。"
             "默认 DeepSeek 官网直连，国内最快。"
         ))
+        self.healthLabel = _label("", 12, _MUTED)
+        self.healthLabel.setWordWrap(True)
+        box.addWidget(self.healthLabel)
+        self.healthTimer = QTimer(self.healthLabel)
+        self.healthTimer.timeout.connect(self._refresh_health)
+        self.healthTimer.start(1000)
         think_row = QHBoxLayout()
         think_row.addWidget(_tlabel("后台摘要与校对开启思考模式", 13), 1)
         self.thinkingSwitch = SwitchButton()
@@ -920,7 +927,9 @@ class Overlay:
         bind(group.modelBox, lambda: f"{T(title)} · {T('模型')}", "setAccessibleName")
         model_label.setBuddy(group.modelBox)
         row.addWidget(group.modelBox, 1)
-        group.fetchButton = bind(PushButton(""), "获取模型")
+        group.fetchButton = bind(PushButton(""), "测试连接" if kind == "draft" else "获取模型")
+        if kind == "draft":
+            group.fetchButton.setToolTip("测量模型列表接口耗时并刷新列表，不发送聊天内容")
         bind(group.fetchButton, lambda: f"{T(title)} · {T('获取模型')}", "setAccessibleName")
         group.fetchButton.clicked.connect(lambda: self._fetch_models(group))
         row.addWidget(group.fetchButton)
@@ -962,6 +971,14 @@ class Overlay:
         self.baseLabel.setVisible(custom)
         self.baseEdit.setVisible(custom)
 
+    def _refresh_health(self):
+        if self.healthLabel.isVisible():
+            provider = self._provider_of(self.draft)
+            spec = providers.DRAFT_PROVIDERS[provider]
+            url = self.baseEdit.text().strip() if provider in providers.CUSTOM else spec.base
+            key = (url or "", self.draft.modelBox.text().strip() or spec.default)
+            self.healthLabel.setText(runtime.pool.report(key))
+
     def _fetch_models(self, group):
         """「获取模型」：拿填的 key（没填就拿存的）去问接口，网络调用丢后台线程。"""
         provider = self._provider_of(group)
@@ -976,6 +993,8 @@ class Overlay:
             return
         bind(group.status, "获取中…", "setText")
         group.fetchButton.setEnabled(False)
+        group.started = time.monotonic()
+        group.route = (provider, base)
         threading.Thread(target=lambda: self._list_models(group, provider, key, base),
                          daemon=True).start()
 
@@ -991,12 +1010,18 @@ class Overlay:
                     models = [m for m in models if spec.keep(m)]
             reason = "" if models else "这个来源没返回任何模型"
         except Exception as exc:  # 线程里漏异常会静默吞掉，按钮就永远停在禁用态
-            models, reason = [], str(exc)[:120]
+            models, reason = [], runtime.message(exc) if group.kind == "draft" else str(exc)[:120]
         self._fetched.done.emit(group, models, reason)
 
     def _models_fetched(self, group, models, reason):
         """回到主线程：填进下拉框，原来选中的还在列表里就留着。"""
         group.fetchButton.setEnabled(True)
+        provider = self._provider_of(group)
+        base = self.baseEdit.text().strip() if group.kind == "draft" and provider in providers.CUSTOM else None
+        if group.route != (provider, base):
+            bind(group.status, "接口已切换，请重新测试")
+            return
+        latency = time.monotonic()-group.started
         if not models:
             bind(group.status, reason or "获取失败，检查密钥、网络或 Base URL")
             return
@@ -1007,7 +1032,7 @@ class Overlay:
             group.modelBox.setCurrentIndex(models.index(current))
         else:
             group.modelBox.setText(current)  # 手打的没在列表里也不清掉
-        bind(group.status, lambda: T("共 {count} 个").format(count=len(models)))
+        bind(group.status, lambda: T("共 {count} 个").format(count=len(models)) + f" · {latency:.2f}s")
 
     def _set_group(self, group, provider, model):
         """把存下来的来源和模型放回一组控件里；填充不算用户操作，别触发换来源的重置。"""
@@ -1148,6 +1173,7 @@ class Overlay:
         except Exception:
             self._settings_feedback("保存失败，请检查配置文件是否可写后重试。", error=True)
             return
+        runtime.pool.invalidate()
         self._load_settings()
         self._render_targets()  # 开关刚改过，回到首页时这一行该显该藏得重算一次
         self._settings_feedback("设置已保存，将用于下一次回复。")
@@ -1216,6 +1242,7 @@ class Overlay:
         if self.pages.currentWidget() != self.settingsPage:
             self._load_settings()
         self.pages.setCurrentWidget(self.settingsPage)
+        self._refresh_health()
         self.settingsButton.setEnabled(False)
         self.languageBox.setFocus()
         self.settingsPage.verticalScrollBar().setValue(0)

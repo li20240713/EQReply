@@ -25,7 +25,17 @@ def _turns(user_turns: list[str], assistant: str = "assistant") -> list[dict]:
             for i, text in enumerate(user_turns)]
 
 
-def chat(protocol: str, base_url: str | None, api_key: str, model: str, system: str,
+def chat(protocol, base_url, api_key, model, system, user_turns, **kwargs):
+    if kwargs.get("fast"):
+        return _chat(protocol, base_url, api_key, model, system, user_turns, **kwargs)
+    if __package__:
+        from . import runtime
+    else:
+        import runtime
+    return runtime.request(_chat, protocol, base_url, api_key, model, system, user_turns, **kwargs)
+
+
+def _chat(protocol: str, base_url: str | None, api_key: str, model: str, system: str,
          user_turns: list[str], *, temperature: float = 1.0, max_tokens: int = 400,
          thinking: bool = False, extra_body: dict | None = None,
          headers: dict | None = None, timeout: float = 30, fast: bool = False, on_chunk=None, cancelled=None) -> str:
@@ -45,7 +55,7 @@ def chat(protocol: str, base_url: str | None, api_key: str, model: str, system: 
                    temperature, max_tokens, extra_body, headers, timeout, fast, on_chunk, cancelled)
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=6)
 def _fast_client(base_url, key, headers, timeout):
     import openai
     return openai.OpenAI(base_url=base_url or None, api_key=key, default_headers=dict(headers),
@@ -57,9 +67,7 @@ def _openai(base_url, api_key, model, system, user_turns, temperature, max_token
     import openai
 
     try:
-        client = _fast_client(base_url,api_key,tuple((headers or {}).items()),timeout) if fast else openai.OpenAI(base_url=base_url or None, api_key=api_key,
-                               timeout=timeout, max_retries=2,
-                               **({"default_headers": headers} if headers else {}))
+        client = _fast_client(base_url, api_key, tuple((headers or {}).items()), timeout)
         resp = client.chat.completions.create(
             model=model,
             messages=[{"role": "system", "content": system}] + _turns(user_turns),
@@ -94,7 +102,7 @@ def _anthropic(base_url, api_key, model, system, user_turns, temperature, max_to
         max_tokens = max(max_tokens, _THINK_BUDGET + 1024)  # max_tokens 得装得下思考 + 正文
     try:
         client = anthropic.Anthropic(base_url=base_url or None, api_key=api_key,
-                                     timeout=timeout, max_retries=2)
+                                     timeout=timeout, max_retries=0)
         message = client.messages.create(model=model, system=system,
                                          messages=_turns(user_turns), max_tokens=max_tokens,
                                          temperature=temperature, **extra)
@@ -208,7 +216,7 @@ if __name__ == "__main__":
                temperature=1.2, max_tokens=400, extra_body={"thinking": {"type": "disabled"}})
     assert out == '["甲","乙","丙"]'
     assert seen["openai.init"]["base_url"] == "https://api.deepseek.com"
-    assert seen["openai.init"]["api_key"] == "sk-ds" and seen["openai.init"]["max_retries"] == 2
+    assert seen["openai.init"]["api_key"] == "sk-ds" and seen["openai.init"]["max_retries"] == 0  # 调度层统一处理重试
     assert seen["openai.call"]["model"] == "deepseek-flash"
     assert seen["openai.call"]["extra_body"] == {"thinking": {"type": "disabled"}}
     assert seen["openai.call"]["temperature"] == 1.2 and seen["openai.call"]["max_tokens"] == 400
@@ -223,7 +231,7 @@ if __name__ == "__main__":
     assert seen["openai.init"]["default_headers"] == {
         "x-opencode-session": "sid", "User-Agent": "jev-chat-windows"}
     chat("openai", "https://api.deepseek.com", "k", "m", "S", ["U"])
-    assert "default_headers" not in seen["openai.init"]
+    assert not seen["openai.init"].get("default_headers")
     # 追问补齐：user / assistant / user 三轮
     chat("openai", "", "k", "m", "S", ["U1", "A1", "U2"])
     assert [m["role"] for m in seen["openai.call"]["messages"]] == [

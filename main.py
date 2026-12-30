@@ -15,6 +15,7 @@ import time
 import traceback
 from collections import deque
 
+from core import runtime
 from app import settings, update, worker, chatapps
 from app.capture import find_chat_hwnd
 from app.fill import fill
@@ -476,6 +477,8 @@ def insight_bg(job, memory):
 
 
 def analyze_bg(job):
+    if state["job"] is not job:
+        return
     if not draft_slots.acquire(timeout=0.3):
         results.put((job, "error", "模型繁忙"))
         return
@@ -485,7 +488,7 @@ def analyze_bg(job):
             memory = {"voice":voice_profile(guard.focus(msgs,target),target)} if settings.memory_enabled() else None
         else:
             memory = prepare_memory(job["title"], msgs, target)
-        if state["job"] is not job:
+        if state["job"] is not job or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch:
             return
         if (job.get("style_hint") and preferences and preferences.active
                 and job["style_activation"] is preferences.activation):
@@ -495,7 +498,7 @@ def analyze_bg(job):
         if job.get("profile"):
             memory = dict(memory or {}, contact=job["profile"])
         reply = fast.live(msgs, settings.persona(), deadline=job["deadline"],
-                              stale=lambda: state["job"] is not job,
+                              stale=lambda: state["job"] is not job or job.get("expired", False) or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch,
                               publish=lambda v: results.put((job, "preview", v)),
                               provider=settings.draft_provider(),
                               model=settings.draft_model(), base_url=settings.draft_base_url(),
@@ -503,14 +506,17 @@ def analyze_bg(job):
                               memory=memory)
         results.put((job, "reply", reply))
     except Exception as exc:
-        status = getattr(exc,"status",None)
-        results.put((job, "error", "模型请求失败" + (f"（{status}）" if status else "")))
+        results.put((job, "error", runtime.message(exc)))
     finally:
         draft_slots.release()
 
 
 def process_replies():
     job = state["job"]
+    if job and job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch:
+        state["job"] = job = None
+        ov.set_busy(False)
+        ov.invalidate_replies()
     if job and job.get("style_hint") and (not preferences or job["style_activation"] is not preferences.activation):
         state["job"] = job = None
         ov.set_busy(False)
@@ -518,10 +524,18 @@ def process_replies():
     if job and (state["backfill"] or chat_of(job["title"])["rev"] != job["rev"]):
         state["job"] = job = None
         ov.set_busy(False)
+    if (job and job.get("running") and time.monotonic() >= job["deadline"] + 30 - fast.BUDGET):
+        job["running"] = False
+        job["expired"] = True
+        job["error"] = "模型响应超时"
+        if job.get("shown") and job["title"] == ov.current_chat():
+            ov.set_status("模型响应超时，已保留当前建议", "warning")
     while not results.empty():
         origin, kind, value = results.get_nowait()
-        if not job or job is not origin:
+        if not job or job is not origin or job.get("expired"):
             continue
+        if kind in ("reply","error"):
+            job["running"] = False
         title = job["title"]
         if kind == "preview":
             if not job.get("shown"):
@@ -598,7 +612,8 @@ def start_analyze(title, msgs, *, profile=None):
         ov.invalidate_replies()
         ov.set_status("未找到这位群成员的消息，请重新选择回复对象", "warning")
         return
-    job = dict(title=title, msgs=msgs, rev=chat_of(title)["rev"], target=target,
+    runtime.pool.prioritize()
+    job = dict(running=True, epoch=runtime.pool.epoch, title=title, msgs=msgs, rev=chat_of(title)["rev"], target=target,
                keep=settings.context(), deadline=time.monotonic()+fast.BUDGET, answers={})
     if profile:
         owner, uid, fields = profile
@@ -693,6 +708,7 @@ def delete_archive(title, count):
     with store.write_lock:
         if len(store.load(title)["messages"]) != count:
             raise RuntimeError("消息条数有变化，请核对后重新删除。")
+        runtime.pool.invalidate()
         semantic_core.clear_cache(store, title)
         if not store.clear(title):
             raise RuntimeError("存档不存在或无法删除，请刷新后重试。")
@@ -710,6 +726,7 @@ def delete_archive(title, count):
 def clear_archive():
     """设置页「清空聊天存档」：删掉 data/archive 下的全部会话存档，并清掉内存里的历史。
     只影响本地记忆，不动微信、不发消息；返回删掉的会话文件数。"""
+    runtime.pool.invalidate()
     store = get_memory()
     try:
         with store.write_lock:
@@ -1194,5 +1211,6 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     try:
         ov.run()
     finally:
+        runtime.pool.invalidate(close=True)
         if child is not None:
             child.terminate()
