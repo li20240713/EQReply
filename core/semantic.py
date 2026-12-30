@@ -17,12 +17,14 @@ import urllib.error
 import urllib.request
 
 try:
+    from . import memory_layers
     from .jev_client import _api_key, redact_secrets
-    from .memory import RETRIEVAL_TOP_K, _same_msg
+    from .memory import RETRIEVAL_TOP_K, _same_msg, _terms
     from .providers import LLM_ENV, OPENROUTER_BASE
 except ImportError:  # 直接脚本运行
+    import memory_layers
     from jev_client import _api_key, redact_secrets
-    from memory import RETRIEVAL_TOP_K, _same_msg
+    from memory import RETRIEVAL_TOP_K, _same_msg, _terms
     from providers import LLM_ENV, OPENROUTER_BASE
 
 DEFAULT_EMBEDDING_MODEL = "baai/bge-m3"
@@ -248,6 +250,25 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+def cached_vectors(store, chat: str, model: str | None = None) -> tuple[dict[int, list[float]], float]:
+    """只读返回当前会话已缓存的消息向量及模型阈值，绝不触发网络或模型调用。"""
+    model = model or DEFAULT_EMBEDDING_MODEL
+    floor = MODEL_MIN_SIM.get(model, DEFAULT_MIN_SIM)
+    data = store.load(chat)
+    msgs = data.get("messages", [])
+    if not msgs:
+        return {}, floor
+    vectors = _load_cache(store, chat, model).get("vectors") or {}
+    if not vectors:
+        return {}, floor
+    out: dict[int, list[float]] = {}
+    for m in msgs:
+        key = _cache_key(m)
+        if key in vectors:
+            out[int(m.get("id") or 0)] = vectors[key]
+    return out, floor
+
+
 def hybrid_retrieve(store, chat: str, query_texts, *, exclude_ids=(),
                     top_k: int = RETRIEVAL_TOP_K, provider: str = "openrouter",
                     model: str | None = None, base_url: str | None = None,
@@ -288,10 +309,13 @@ def hybrid_retrieve(store, chat: str, query_texts, *, exclude_ids=(),
             continue
         kw_norm = raw_kw / kw_max if kw_max > 0 else 0.0
         scored.append((SEMANTIC_WEIGHT * sem + KEYWORD_WEIGHT * kw_norm, pos, m))
+    blocked = (memory_layers.excluded_hit_ids(
+        data, [m for _, _, m in scored], terms=_terms, vectors=vectors, min_sim=floor)
+        if scored else set())
     scored.sort(key=lambda item: (-item[0], -item[1]))
     chosen: list[tuple[int, dict]] = []
     for _score, pos, m in scored:
-        if any(_same_msg(m, c) for _p, c in chosen):
+        if int(m.get("id") or 0) in blocked or any(_same_msg(m, c) for _p, c in chosen):
             continue
         chosen.append((pos, m))
         if len(chosen) >= top_k:

@@ -256,7 +256,15 @@ def prepare_memory(title, msgs, reply_to=None, *, keep=None):
     except Exception:
         hits = []
     try:
-        summary, relevant = store.reply_memory(title, query, hits)
+        vectors, floor = (semantic_core.cached_vectors(store, title, model=settings.embedding_model())
+                          if settings.semantic_enabled() else ({}, 0.65))
+    except Exception:
+        vectors, floor = {}, 0.65
+    try:
+        if vectors:
+            summary, relevant = store.reply_memory(title, query, hits, vectors=vectors, min_sim=floor)
+        else:
+            summary, relevant = store.reply_memory(title, query, hits)
     except Exception:
         summary, relevant = "", []
     try:
