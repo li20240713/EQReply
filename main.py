@@ -22,7 +22,7 @@ from app.fill import fill
 from app.autoscroll import scroll_chat_up
 from app.overlay import Overlay
 from app.version import VERSION
-from core import fast, guard
+from core import fast, guard, context_window
 from core.contact_profiles import Profiles, scope as contact_scope
 from core.questions import JUDGE_QUESTIONS, build_state
 from core.jev_client import ask
@@ -218,7 +218,7 @@ def on_toggle_capture(on):
     capture_on.set()
 
 
-def prepare_memory(title, msgs, reply_to=None):
+def prepare_memory(title, msgs, reply_to=None, *, keep=None):
     """给一次分析准备长期记忆：读取已有摘要，限时检索旧消息，摘要由后台更新。
     所有网络/读盘失败都吞掉——记忆挂了也要能正常回复。"""
     if not settings.memory_enabled():
@@ -232,7 +232,7 @@ def prepare_memory(title, msgs, reply_to=None):
     try:
         # 只排除真正会随「最近原文」一起发出去的最近 context 条；
         # history 里更早但还没进摘要的消息仍然可以被检索到。
-        window = list(msgs)[-max(1, settings.context()):]
+        window = list(msgs)[-max(1, keep or settings.context()):]
         recent_ids = []
         for m in window:
             if len(m) > 3:
@@ -311,7 +311,9 @@ def open_preferences():
     owner = preference_owner(title)
     chat = chats.get(title, {})
     revision, epoch = chat.get("rev"), state.get("preference_epoch", 0)
-    kind = scenario(list(chat.get("history", [])), owner[2] or None, settings.context()) if owner else ""
+    history = list(chat.get("history", []))
+    member = (owner[2] or None) if owner else None
+    kind = scenario(history, member, context_window.choose(history, member, settings.context())) if owner else ""
 
     def valid():
         return (owner and owner == preference_owner(ov.current_chat())
@@ -487,7 +489,7 @@ def analyze_bg(job):
         if target:
             memory = {"voice":voice_profile(guard.focus(msgs,target),target)} if settings.memory_enabled() else None
         else:
-            memory = prepare_memory(job["title"], msgs, target)
+            memory = prepare_memory(job["title"], msgs, target, keep=job["keep"])
         if state["job"] is not job or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch:
             return
         if (job.get("style_hint") and preferences and preferences.active
@@ -614,7 +616,8 @@ def start_analyze(title, msgs, *, profile=None):
         return
     runtime.pool.prioritize()
     job = dict(running=True, epoch=runtime.pool.epoch, title=title, msgs=msgs, rev=chat_of(title)["rev"], target=target,
-               keep=settings.context(), deadline=time.monotonic()+fast.BUDGET, answers={})
+               keep=context_window.choose(msgs, target, settings.context()),
+               deadline=time.monotonic()+fast.BUDGET, answers={})
     if profile:
         owner, uid, fields = profile
         if owner != current_contact() or owner.title != title or owner.member != (target or ""):
@@ -629,6 +632,8 @@ def start_analyze(title, msgs, *, profile=None):
             job["style_activation"] = preferences.activation
             job["style_hint"] = preferences.hint(owner, scenario(msgs, target, job["keep"]))
     ov.set_busy(True)
+    count = min(len(guard.focus(msgs, target)), job["keep"])
+    ov.set_status(lambda: T("参考最近 {count} 条，正在生成…").format(count=count), "busy")
     def begin():
         if state["job"] is job:
             threading.Thread(target=analyze_bg, args=(job,), daemon=True).start()

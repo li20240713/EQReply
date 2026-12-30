@@ -474,7 +474,7 @@ class Overlay:
         self.contextChip.setWordWrap(False)
         self.contextChip.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.contextPill = _Pill(self.contextChip, "#e8eeea", fit=True)
-        bind(self.contextPill, "生成和判断时参考的最近消息条数，可在设置中调整。", "setToolTip")
+        bind(self.contextPill, "根据消息复杂度自动调整，设置中可修改上限。", "setToolTip")
         meta.addWidget(self.contextPill)
         meta.addStretch(1)
         if self.on_profiles:
@@ -713,13 +713,13 @@ class Overlay:
         bind(self.contextNoteEdit, "对象 / 场景备注（可选）", "setAccessibleName")
         note_label.setBuddy(self.contextNoteEdit)
         box.addWidget(self.contextNoteEdit)
-        context_label = _tlabel("参考上下文", 13)
+        context_label = _tlabel("上下文上限", 13)
         context_row = QHBoxLayout()
         context_row.addWidget(context_label, 1)
         self.contextBox = SpinBox()
         self.contextBox.setRange(3, 30)
         self.contextBox.setValue(20)
-        bind(self.contextBox, "参考的最近消息条数", "setAccessibleName")
+        bind(self.contextBox, "自动调整，最多参考的消息条数", "setAccessibleName")
         context_label.setBuddy(self.contextBox)
         context_row.addWidget(self.contextBox)
         box.addLayout(context_row)
@@ -1114,7 +1114,7 @@ class Overlay:
         else:
             self.personaPill.set_colors(_MUTED, "#e8eeea")
         bind(self.personaChip, "人设已启用" if has_persona else "未填写人设")
-        bind(self.contextChip, lambda: T("参考上下文 {count} 条").format(count=settings.context()))
+        bind(self.contextChip, lambda: T("动态 · 最多 {count} 条").format(count=settings.context()))
 
     def _load_settings(self):
         self._load_language()

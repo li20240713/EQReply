@@ -129,7 +129,7 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
     system = build_persona_block(persona)+'\n'+SAFETY_RULES+RULES+guard.GUARD_PROMPT
     ctx = guard.context(messages,target,keep)
     system += "\n本轮语气参考：" + tone.HINTS[tone.scene(messages,target,keep,ctx)]
-    user = build_draft_user(focused,context_note=note,keep=keep,reply_to=target,
+    user = build_draft_user(focused[-keep:],context_note=note,keep=keep,reply_to=target,
                             suspects=draft._suspects(focused,keep),memory=memory)
     user = user.rsplit('生成要求：',1)[0]+'按 high、medium、low 各写一句，只输出 JSON 对象。'
     if contact:
