@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-from functools import wraps
 import threading
 import hashlib
 import json
@@ -23,8 +22,10 @@ from difflib import SequenceMatcher
 
 if __package__:
     from . import memory_layers
+    from .local_store import serialized as _serialized, write_json
 else:
     import memory_layers
+    from local_store import serialized as _serialized, write_json
 
 DEFAULT_ARCHIVE_LIMIT = 1000
 DEFAULT_SUMMARY_EVERY = 20
@@ -103,8 +104,8 @@ def _sort_messages(messages: list[dict]) -> None:
 
 
 def _same_msg(a: dict, b: dict) -> bool:
-    """OCR 同一条消息在不同帧可能差一个字；带相似度判重，名字不参与（滚出画面会丢名字）。"""
-    if a.get("who") != b.get("who"):
+    """OCR 同一条消息在不同帧可能差一个字；带相似度判重，双方都识别到昵称时必须一致。"""
+    if a.get("who") != b.get("who") or (a.get("name") and b.get("name") and a["name"] != b["name"]):
         return False
     ta, tb = str(a.get("text") or ""), str(b.get("text") or "")
     if ta == tb:
@@ -115,7 +116,7 @@ def _same_msg(a: dict, b: dict) -> bool:
 def _near_dup(a: dict, b: dict) -> bool:
     """补录去重用的宽松判重：滚到屏幕边缘的半截气泡 OCR 会缺字/错位，字符集重合很高。
     只在「没和存档对齐上的补录消息」上过滤，避免把同一句的残片另存成一条新消息。"""
-    if a.get("who") != b.get("who"):
+    if a.get("who") != b.get("who") or (a.get("name") and b.get("name") and a["name"] != b["name"]):
         return False
     if _same_msg(a, b):
         return True
@@ -190,20 +191,12 @@ def format_relevant(items: list[dict]) -> list[str]:
     return lines
 
 
-def _serialized(method):
-    """Serialize local read-modify-write operations, never network calls."""
-    @wraps(method)
-    def locked(self, *args, **kwargs):
-        with self.write_lock:
-            return method(self, *args, **kwargs)
-    return locked
-
-
 class MemoryStore:
     """每个会话一个 JSON 存档。读写都在主进程；每次操作重新读文件，避免多线程状态不一致。"""
 
+    write_lock = threading.RLock()
+
     def __init__(self, root: str, limit: int = DEFAULT_ARCHIVE_LIMIT):
-        self.write_lock = threading.RLock()
         self.revisions = {}
         self.clear_epoch = 0
         self.root = os.path.join(root, "archive")
@@ -226,38 +219,67 @@ class MemoryStore:
             "updated_at": "",
         }
 
-    def load(self, chat: str) -> dict:
-        """读一个会话的存档；文件缺失/损坏一律当空存档，不能因为存档坏掉就打不开聊天。"""
+    @staticmethod
+    def _validate(data, chat):
+        if not isinstance(data, dict) or data.setdefault("chat", chat) != chat:
+            raise ValueError("存档会话不匹配")
+        rows = data.setdefault("messages", [])
+        summary = data.setdefault("summary", {})
+        if not isinstance(rows, list) or not isinstance(summary, dict):
+            raise ValueError("存档结构异常")
+        def number(value, minimum=1):
+            # 早期游标可用十进制字符串表示。排除 bool、浮点数和无效编号。
+            if isinstance(value, str) and value.isdecimal():
+                value = int(value)
+            if type(value) is not int or value < minimum:
+                raise ValueError("存档编号异常")
+            return value
+
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("存档消息异常")
+            row["id"] = number(row.get("id"))
+            if (row["id"] in seen or row.get("who") not in ("me", "her")
+                    or not isinstance(row.get("text"), str)
+                    or not isinstance(row.get("name"), (str, type(None)))):
+                raise ValueError("存档消息异常")
+            seen.add(row["id"])
+        for key, value in MemoryStore._empty(chat)["summary"].items():
+            summary.setdefault(key, value)
+        if not isinstance(summary["text"], str) or not isinstance(summary["included_ids"], list):
+            raise ValueError("摘要或覆盖范围异常")
+        summary["through_id"] = number(summary["through_id"], 0)
+        summary["included_ids"] = [number(n) for n in summary["included_ids"]]
+        return data
+
+    def _read(self, chat):
+        # 写操作只允许从确实不存在的存档起步，不能把解析失败或读盘失败当作新会话。
         try:
-            with open(self._path(chat), encoding="utf-8") as f:
-                data = json.load(f)
+            with open(self._path(chat), encoding="utf-8-sig") as f:
+                return self._validate(json.load(f), chat)
+        except FileNotFoundError:
+            return self._empty(chat)
+        except RecursionError as exc:
+            raise ValueError("存档嵌套过深") from exc
+
+    def load(self, chat: str) -> dict:
+        """只读展示和起草遇到坏档时仍可用。"""
+        try:
+            return self._read(chat)
         except (OSError, ValueError):
             return self._empty(chat)
-        if not isinstance(data, dict):
-            return self._empty(chat)
-        data.setdefault("chat", chat)
-        if not isinstance(data.get("messages"), list):
-            data["messages"] = []
-        if not isinstance(data.get("summary"), dict):
-            data["summary"] = {"text": "", "through_id": 0, "included_ids": [], "updated_at": ""}
-        data["summary"].setdefault("text", "")
-        data["summary"].setdefault("through_id", 0)
-        if not isinstance(data["summary"].get("included_ids"), list):
-            data["summary"]["included_ids"] = []
-        data["summary"].setdefault("updated_at", "")
-        return data
 
     def _write(self, chat: str, data: dict) -> None:
         memory_layers.attach(data)
-        path = self._path(chat)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        write_json(self._path(chat), data)
 
     @staticmethod
     def _next_id(data: dict) -> int:
-        return max((int(m.get("id") or 0) for m in data.get("messages", [])), default=0) + 1
+        # 原文可能已被裁剪，复用摘要覆盖过的编号会让新消息被当成已处理。
+        summary = data["summary"]
+        return max(summary["through_id"], max(summary["included_ids"], default=0),
+                   max((m["id"] for m in data["messages"]), default=0)) + 1
 
     def _trim(self, data: dict) -> None:
         msgs = data.get("messages", [])
@@ -348,7 +370,7 @@ class MemoryStore:
     @_serialized
     def append(self, chat: str, messages, source: str = "live") -> list[dict]:
         """追加新消息（调用方已保证顺序旧→新）；返回真正写入、带 id 的消息。"""
-        data = self.load(chat)
+        data = self._read(chat)
         nid = self._next_id(data)
         now = _now()
         added: list[dict] = []
@@ -372,7 +394,7 @@ class MemoryStore:
     def append_live(self, chat: str, messages, source: str = "live") -> list[dict]:
         """实时新消息专用：先去掉同时间附近已有近乎相同的重复上报；
         新消息落在旧时间线下面（OCR 漏了新时间线/翻旧聊天）时，用采集时间当聊天时间。"""
-        data = self.load(chat)
+        data = self._read(chat)
         existing = data.get("messages", [])
         max_tl = max((str(m.get("observed_at") or "") for m in existing
                       if m.get("time_source") == "timeline"), default="")
@@ -401,7 +423,7 @@ class MemoryStore:
         batch = [_norm_message(x) for x in (messages or [])]
         if not batch:
             return []
-        data = self.load(chat)
+        data = self._read(chat)
         existing = data.get("messages", [])
         if not existing:
             return self.append(chat, batch, source)
@@ -448,7 +470,7 @@ class MemoryStore:
     def set_summary(self, chat: str, text: str, through_id: int = 0,
                     included_ids: list[int] | set[int] | None = None, *,
                     removed=(), rebuild=False) -> None:
-        data = self.load(chat)
+        data = self._read(chat)
         if included_ids is None:
             # 旧接口：through_id 及之前的消息都算已摘要（实时消息 id 递增时成立）
             included = sorted({int(m.get("id") or 0) for m in data.get("messages", [])
@@ -535,7 +557,7 @@ class MemoryStore:
         batch = [_norm_message(x) for x in (snapshot or [])]
         if not batch:
             return {"added": 0, "updated": 0}
-        data = self.load(chat)
+        data = self._read(chat)
         existing = data.get("messages", [])
         if not existing:
             added = self.append(chat, batch, source)
@@ -647,7 +669,7 @@ class MemoryStore:
     def repair(self, chat: str) -> dict:
         """启动时修旧存档：把没有 time_source 的旧记录按相邻时间线补成 timeline_approx。
         只改时间，不删消息、不动摘要；返回修了几条。"""
-        data = self.load(chat)
+        data = self._read(chat)
         msgs = data.get("messages", [])
         before = [(m.get("id"), m.get("observed_at"), m.get("time_source")) for m in msgs]
         self._fill_missing_times(msgs, [])
@@ -662,10 +684,11 @@ class MemoryStore:
     @_serialized
     def reset_summary(self, chat: str) -> None:
         """存档文字被校对/删除后，旧摘要可能引用了错字：清空摘要游标，让后台重新生成。"""
-        data = self.load(chat)
+        data = self._read(chat)
         data["summary"] = {"text": "", "through_id": 0, "included_ids": [], "updated_at": ""}
         data["updated_at"] = _now()
         self._write(chat, data)
+        self.revisions[chat] = self.revisions.get(chat, 0) + 1
 
     def list_chats(self) -> list[dict]:
         """列出所有有内容的会话存档（按最近更新排序），给「查看聊天存档」用。"""
@@ -678,15 +701,16 @@ class MemoryStore:
             if not name.endswith(".json"):
                 continue
             try:
-                with open(os.path.join(self.root, name), encoding="utf-8") as f:
+                with open(os.path.join(self.root, name), encoding="utf-8-sig") as f:
                     data = json.load(f)
-            except (OSError, ValueError):
+                chat = data.get("chat") if isinstance(data, dict) else None
+                if not isinstance(chat, str) or os.path.basename(self._path(chat)) != name:
+                    continue
+                self._validate(data, chat)
+            except (OSError, ValueError, RecursionError):
                 continue
-            if not isinstance(data, dict):
-                continue
-            chat = str(data.get("chat") or "")
-            count = len(data.get("messages") or []) if isinstance(data.get("messages"), list) else 0
-            summary_chars = len(str((data.get("summary") or {}).get("text") or ""))
+            count = len(data["messages"])
+            summary_chars = len(data["summary"]["text"])
             if not chat or (count == 0 and summary_chars == 0):
                 continue
             out.append({"chat": chat, "count": count, "summary_chars": summary_chars,
@@ -694,31 +718,32 @@ class MemoryStore:
         out.sort(key=lambda x: (x["updated_at"], x["count"]), reverse=True)
         return out
 
+    @_serialized
     def clear(self, chat: str | None = None) -> int:
         """清空一个会话或全部会话的本地存档；返回删掉的会话文件数。"""
         if chat is not None:
-            with self.write_lock:
-                try:
-                    os.remove(self._path(chat))
-                except OSError:
-                    return 0
-                self.revisions[chat] = self.revisions.get(chat, 0) + 1
-                return 1
+            path = self._path(chat)
+            try:
+                os.remove(path + ".tmp")  # 旧版替换失败时可能留下完整副本
+            except FileNotFoundError:
+                pass
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                return 0
+            self.revisions[chat] = self.revisions.get(chat, 0) + 1
+            return 1
         removed = 0
-        try:
-            names = os.listdir(self.root)
-        except OSError:
-            return 0
-        for name in names:
-            if not name.endswith(".json"):
+        self.clear_epoch += 1
+        for name in os.listdir(self.root):
+            if not re.fullmatch(r"[0-9a-f]{20}\.json(?:\.tmp)?", name):
                 continue
             try:
-                with self.write_lock:
-                    os.remove(os.path.join(self.root, name))
-                    self.clear_epoch += 1
+                os.remove(os.path.join(self.root, name))
+            except FileNotFoundError:
+                continue
+            if name.endswith(".json"):
                 removed += 1
-            except OSError:
-                pass
         return removed
 
 
@@ -864,7 +889,8 @@ def _checked_item(item):
     if (not re.search(r'[。！？.!?][”」]*$', item) or not item.rstrip("。！？.!? ")
             or re.search(r'…|\.\.\.$|[\ud800-\udfff]', item) or not _complete(item)
             or not _complete(item.rstrip("。！？.!? "))
-            or item.startswith("[约定]") or not _summary_key(item)):
+            or item.startswith("[约定]") or not _summary_key(item)
+            or re.fullmatch(r"\[(事实|事件|近期)\]\s*[。！？.!?]+", item)):
         raise SummaryError("摘要条目不完整")
     return item
 
@@ -1137,34 +1163,33 @@ def proofread_archive(store: MemoryStore, chat: str, *, provider: str,
                 continue  # 改掉了存档里反复出现的称呼/常用词
             corrections[mid] = new
         checked += len(chunk_ids)
-    now = _now()
-    changed = 0
-    examples: list[dict] = []
-    out: list[dict] = []
-    for m in msgs:
-        mid = int(m.get("id") or 0)
-        if mid in deleted:
-            examples.append({"id": mid, "old": m.get("text", ""), "new": None})
-            continue
-        if mid in corrections:
-            old = m.get("text", "")
-            m["text"] = corrections[mid]
-            m["ocr_corrected"] = True
-            examples.append({"id": mid, "old": old, "new": m["text"]})
-            changed += 1
-        m.pop("needs_proofread", None)
-        m["proofread_at"] = now
-        out.append(m)
-    data["messages"] = out
-    store._trim(data)
-    _sort_messages(data["messages"])
-    data["updated_at"] = now
     with store.write_lock:
-        if revision != store.summary_revision(chat):
+        current = store._read(chat)
+        latest = {m["id"]: m for m in current["messages"]}
+        # 校对期间允许追加和补录，但不能把旧快照整份写回，或覆盖再次修订的原文。
+        if (revision != store.summary_revision(chat)
+                or any(latest.get(mid) != by_id[mid] for mid in todo_ids)):
             return {"checked": 0, "changed": 0, "deleted": 0, "examples": []}
-        store._write(chat, data)
+        now = _now()
+        examples = []
+        for mid in todo_ids:
+            m = latest[mid]
+            if mid in deleted:
+                examples.append({"id": mid, "old": m["text"], "new": None})
+                continue
+            if mid in corrections:
+                examples.append({"id": mid, "old": m["text"], "new": corrections[mid]})
+                m.update(text=corrections[mid], ocr_corrected=True)
+            m.pop("needs_proofread", None)
+            m["proofread_at"] = now
+        changed = len(corrections.keys() - deleted)
+        current["messages"] = [m for m in current["messages"] if m["id"] not in deleted]
         if changed or deleted:
-            store.reset_summary(chat)
+            current["summary"] = store._empty(chat)["summary"]
+        current["updated_at"] = now
+        store._write(chat, current)
+        if changed or deleted:
+            store.revisions[chat] = store.revisions.get(chat, 0) + 1
     return {"checked": checked, "changed": changed, "deleted": len(deleted),
             "examples": examples[:6]}
 

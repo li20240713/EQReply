@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
+import threading
 
+from .local_store import serialized, write_json
 from . import guard, tone
 
 MIN_SAMPLES = 3
@@ -59,18 +59,24 @@ def features(sample):
     return result
 
 
-def describe(stats):
+def describe(stats, translate=str):
     if not stats:
-        return "尚无已确认样例"
-    count = stats["samples"]
-    length = stats["chars"] / stats["sentences"]
-    endings = "、".join(f"{k} {stats[k]} 次" for k in (*ENDINGS, "其他结尾") if stats.get(k))
-    particles = "、".join(f"「{p}」{stats[p]} 次" for p in PARTICLES if stats.get(p)) or "无"
-    return (f"{count} 条，平均每句 {length:.1f} 字符。{endings}。"
-            f"表情 {stats['emoji']} 次，句尾语气词{particles}。")
+        return translate("尚无已确认样例")
+
+    def times(label, count):
+        return translate("{item} {count} 次").format(item=label, count=count)
+
+    endings = "、".join(times(translate(k), stats[k]) for k in (*ENDINGS, "其他结尾") if stats.get(k))
+    particles = "、".join(translate("「{item}」{count} 次").format(item=p, count=stats[p])
+                         for p in PARTICLES if stats.get(p)) or translate("无")
+    return translate("{count} 条，平均每句 {length:.1f} 字符。{endings}。表情 {emoji} 次，句尾语气词{particles}。").format(
+        count=stats["samples"], length=stats["chars"] / stats["sentences"],
+        endings=endings, emoji=stats["emoji"], particles=particles)
 
 
 class Preferences:
+    write_lock = threading.RLock()
+
     def __init__(self, root):
         self.path = Path(root) / "reply_preferences.json"
         self.active = None
@@ -82,6 +88,8 @@ class Preferences:
             data = json.loads(self.path.read_text(encoding="utf8"))
         except FileNotFoundError:
             return {}
+        except RecursionError as exc:
+            raise ValueError("文件嵌套过深") from exc
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("groups"), dict):
             raise ValueError("无法识别本地偏好文件。")
         allowed = {"samples", "chars", "sentences", "emoji", "其他结尾", *ENDINGS, *PARTICLES}
@@ -93,26 +101,27 @@ class Preferences:
                         or not all(type(n) is int and 0 <= n <= 10**12 for n in stats.values())
                         or "emoji" not in stats or not all(stats.get(k) for k in ("samples", "chars", "sentences"))):
                     raise ValueError("无法读取现有风格统计。")
+                count = stats["samples"]
+                if (not count <= stats["sentences"] <= stats["chars"] <= 500 * count
+                        or stats["emoji"] > count
+                        or sum(stats.get(k, 0) for k in (*ENDINGS, "其他结尾")) != count
+                        or sum(stats.get(k, 0) for k in PARTICLES) > count):
+                    raise ValueError("风格统计与样例数不符。")
         return data["groups"]
 
     def _write(self, groups):
         if not groups:
             self.path.unlink(missing_ok=True)
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = tempfile.NamedTemporaryFile("w", encoding="utf8", dir=self.path.parent, delete=False)
-        try:
-            with tmp:
-                json.dump(dict(version=1, groups=groups), tmp, ensure_ascii=False)
-            os.replace(tmp.name, self.path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        write_json(self.path, {"version": 1, "groups": groups})
 
+    @serialized
     def resume(self, owner, alias=""):
         _key(owner, alias)
         self.active, self.alias = owner, alias.strip()
         self.activation = object()
 
+    @serialized
     def pause(self):
         self.active, self.alias = None, ""
         self.activation = None
@@ -120,6 +129,7 @@ class Preferences:
     def stats(self, owner, alias=""):
         return self._read().get(_key(owner, alias), {})
 
+    @serialized
     def confirm(self, owner, kind, sample):
         if not owner or owner != self.active or kind not in SCENES:
             raise ValueError("学习已暂停或本场景不适用。")
@@ -130,6 +140,7 @@ class Preferences:
             current[name] = current.get(name, 0) + n
         self._write(groups)
 
+    @serialized
     def hint(self, owner, kind):
         if not owner or owner != self.active or kind not in SCENES:
             return ""
@@ -142,12 +153,14 @@ class Preferences:
         return ("用户主动确认的同一对象、同类场景统计：" + describe(stats)
                 + "只参考表达节奏，用户明确设置、沟通边界和当前场景优先。不要复述统计或照搬语气词。")
 
+    @serialized
     def reset(self, owner, alias=""):
         groups = self._read()
         groups.pop(_key(owner, alias), None)
         self._write(groups)
         self.pause()
 
+    @serialized
     def reset_all(self):
         self.path.unlink(missing_ok=True)
         self.pause()

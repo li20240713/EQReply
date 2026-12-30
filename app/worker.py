@@ -10,7 +10,7 @@ import numpy as np
 
 from app import chatapps
 from app.capture import Capture, chat_area, unminimize
-from app.ocr import Reader, read_title, similar
+from app.ocr import Reader, read_title
 
 
 def _err(q):
@@ -83,7 +83,7 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                         if not wechat:
                             raw = raw or title or "当前会话"
                         if chatapps.is_chat(raw, app.key):
-                            name = next((k for k in readers if similar(k, raw)), raw)
+                            name = raw  # 会话标题是存档和偏好的边界，不能按消息相似度合并
                             head = crop.copy()
                 if not name:
                     if not warned:

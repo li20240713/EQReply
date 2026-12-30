@@ -20,11 +20,18 @@ GUARD_PROMPT = """
 def focus(messages, target):
     if not target:
         return messages
-    for i in range(len(messages)-1,-1,-1):
-        row=messages[i]
-        if row[0]=='her' and len(row)>2 and row[2]==target:
-            return messages[:i+1]
-    return []
+    # 保留开头我已声明的边界。其他成员的发言和我随后对其的回复都不作为目标的样本。
+    rows = []
+    selected = True
+    end = 0
+    for row in messages:
+        if row[0] == "her":
+            selected = len(row) > 2 and row[2] == target
+        if selected:
+            rows.append(row)
+            if row[0] == "her":
+                end = len(rows)
+    return rows[:end]
 
 
 def context(messages,target,keep):
@@ -38,7 +45,8 @@ def context(messages,target,keep):
     turn=' '.join(incoming[-3:])
     known=' '.join(str(m[1]) for m in window if not target or m[0]=='me' or (len(m)>2 and m[2]==target))
     mine=' '.join(str(m[1]) for m in window if m[0]=='me')
-    other=' '.join(str(m[1]) for m in messages[len(rows):] if m[0]=='her')
+    other = ' '.join(str(m[1]) for m in messages if target and m[0] == 'her'
+                     and (len(m) < 3 or m[2] != target))
     return dict(latest=latest,turn=turn,known=known,mine=mine,other=other,
                 risk=bool(RISK.search(turn)),target=target)
 
@@ -100,7 +108,7 @@ def reason(text,ctx):
     if WORK.search(latest) and re.search(r'已经发|发完了|我现在发|先把.*发|先发(?:现在|目前|这版|定稿)|确认好了|肯定能|已定稿|立刻补上|马上发',text):
         return '未经确认的交付'
     if ctx['target']:
-        # Reject an answer that picks up a distinctive phrase only from a subsequent speaker.
+        # Reject an answer that picks up a distinctive phrase only from another speaker.
         from .memory import _terms
         discarded = _terms(ctx['other']) - _terms(known)
         if len(discarded & _terms(text)) >= 2:

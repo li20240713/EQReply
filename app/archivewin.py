@@ -12,6 +12,14 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
+if __name__ == "__main__":
+    import os
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import i18n
+from app.i18n import T, bind
+
 _INK = "#223329"
 _MUTED = "#7a8c82"
 _LINE = "#dbe4de"
@@ -20,8 +28,8 @@ _GREEN = "#2f8f62"
 
 def _speaker(m: dict) -> str:
     if m.get("who") == "her":
-        return m.get("name") or "对方"
-    return "我"
+        return m.get("name") or T("对方")
+    return T("我")
 
 
 def format_message(m: dict) -> str:
@@ -30,7 +38,7 @@ def format_message(m: dict) -> str:
     if source == "timeline_approx":
         when = "~" + when  # 附近没有时间线，按相邻时间近似
     elif source != "timeline":
-        when = when + "（录入）"  # 旧存档/没赶时间线：这是应用看到它的时间，不是聊天时间
+        when = when + T("（录入）")  # 旧存档/没赶时间线：这是应用看到它的时间，不是聊天时间
     prefix = f"[{when}] " if when else ""
     return f"{prefix}{_speaker(m)}: {m.get('text', '')}"
 
@@ -43,7 +51,7 @@ class ArchiveWindow(QDialog):
         super().__init__(parent)
         self.store = store
         self._data = None
-        self.setWindowTitle("聊天存档 · 高情商回复")
+        bind(self, "聊天存档 · 高情商回复", "setWindowTitle")
         self.resize(600, 640)
         self.setMinimumSize(420, 420)
         self.setStyleSheet(
@@ -63,13 +71,13 @@ class ArchiveWindow(QDialog):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(8)
 
-        title = QLabel("聊天存档")
+        title = bind(QLabel(), "聊天存档")
         f = QFont()
         f.setPointSize(15)
         f.setBold(True)
         title.setFont(f)
         root.addWidget(title)
-        hint = QLabel(
+        hint = bind(QLabel(),
             "查看本机 OCR 存档和长期记忆摘要；搜索只在本机做，不会把存档发给模型。\n"
             "时间取微信聊天界面的时间线；~ 是按相邻时间线近似，标「录入」的是旧存档/没赶时间线的时间。"
         )
@@ -79,34 +87,32 @@ class ArchiveWindow(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(QLabel("会话"))
+        row.addWidget(bind(QLabel(), "会话"))
         self.chatBox = QComboBox()
         self.chatBox.setMinimumWidth(0)
         self.chatBox.currentIndexChanged.connect(self._show_chat)
         row.addWidget(self.chatBox, 1)
-        refresh = QPushButton("刷新")
+        refresh = bind(QPushButton(), "刷新")
         refresh.clicked.connect(self.refresh)
         row.addWidget(refresh)
         root.addLayout(row)
 
         self.searchEdit = QLineEdit()
-        self.searchEdit.setPlaceholderText("搜索消息文字或发言人…")
+        bind(self.searchEdit, "搜索消息文字或发言人…", "setPlaceholderText")
         self.searchEdit.setClearButtonEnabled(True)
         self.searchEdit.textChanged.connect(self._render)
         root.addWidget(self.searchEdit)
 
         summary_row = QHBoxLayout()
-        self.summaryLabel = QLabel("长期记忆摘要")
+        self.summaryLabel = QLabel()
         self.summaryLabel.setWordWrap(True)
         summary_row.addWidget(self.summaryLabel, 1)
         self.layerBox = QComboBox()
-        self.layerBox.setAccessibleName("选择记忆分层")
-        self.layerBox.addItem("滚动摘要", "")
-        for group, label in (("facts", "长期事实"), ("events", "重要事件"), ("recent", "近期话题")):
-            self.layerBox.addItem(f"{label} · 查看来源", group)
+        bind(self.layerBox, "选择记忆分层", "setAccessibleName")
+        self._layer_labels()
         self.layerBox.currentIndexChanged.connect(self._render)
         summary_row.addWidget(self.layerBox)
-        self.rebuildButton = QPushButton("重建摘要")
+        self.rebuildButton = bind(QPushButton(), "重建摘要")
         self.rebuildButton.setAutoDefault(False)
         self.rebuildButton.clicked.connect(self.rebuild_current)
         summary_row.addWidget(self.rebuildButton)
@@ -114,7 +120,7 @@ class ArchiveWindow(QDialog):
         self.summaryBox = QPlainTextEdit()
         self.summaryBox.setReadOnly(True)
         self.summaryBox.setFixedHeight(104)
-        self.summaryBox.setPlaceholderText("这个会话还没有长期记忆摘要（攒够 20 条未摘要消息后自动生成）。")
+        bind(self.summaryBox, "这个会话还没有长期记忆摘要（攒够 20 条未摘要消息后自动生成）。", "setPlaceholderText")
         root.addWidget(self.summaryBox)
 
         self.text = QPlainTextEdit()
@@ -126,16 +132,32 @@ class ArchiveWindow(QDialog):
         self.countLabel = QLabel("")
         self.countLabel.setStyleSheet(f"color: {_MUTED};")
         foot.addWidget(self.countLabel, 1)
-        self.deleteButton = QPushButton("删除当前会话")
+        self.deleteButton = bind(QPushButton(), "删除当前会话")
         self.deleteButton.setAutoDefault(False)
         self.deleteButton.setStyleSheet("QPushButton {color:#b42318;} QPushButton:hover {background:#fff1ef; border-color:#efaaa3;} QPushButton:disabled {color:#a5aaa7;}")
         self.deleteButton.clicked.connect(self.delete_current)
         foot.addWidget(self.deleteButton)
-        close = QPushButton("关闭")
+        close = bind(QPushButton(), "关闭")
         close.setObjectName("primary")
         close.clicked.connect(self.close)
         foot.addWidget(close)
         root.addLayout(foot)
+        self.refresh()
+
+    def _layer_labels(self):
+        from core.memory_layers import LABELS
+        group = self.layerBox.currentData()
+        self.layerBox.blockSignals(True)
+        self.layerBox.clear()
+        self.layerBox.addItem(T("滚动摘要"), "")
+        for key, label in LABELS.items():
+            self.layerBox.addItem(T("{label} · 查看来源").format(label=T(label)), key)
+        self.layerBox.setCurrentIndex(max(0, self.layerBox.findData(group)))
+        self.layerBox.blockSignals(False)
+
+    def retranslate(self):
+        i18n.retranslate(self)
+        self._layer_labels()
         self.refresh()
 
     def rebuild_current(self):
@@ -150,12 +172,12 @@ class ArchiveWindow(QDialog):
         batches = (len(messages) + SUMMARY_CHUNK - 1) // SUMMARY_CHUNK
         box = QMessageBox(self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setWindowTitle("重建长期记忆摘要")
-        box.setText(f"用「{title}」的全部 {len(messages)} 条存档重新生成摘要？")
-        box.setInformativeText(f"将分 {batches} 批发送到当前起草模型，可能产生费用。"
-                               "全部成功后才替换旧摘要，原始消息不变。")
-        cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        confirm = box.addButton("重建摘要", QMessageBox.ButtonRole.AcceptRole)
+        box.setWindowTitle(T("重建长期记忆摘要"))
+        box.setText(T("用「{title}」的全部 {count} 条存档重新生成摘要？").format(title=title, count=len(messages)))
+        box.setInformativeText(T("将分 {batches} 批发送到当前起草模型，可能产生费用。"
+                               "全部成功后才替换旧摘要，原始消息不变。").format(batches=batches))
+        cancel = box.addButton(T("取消"), QMessageBox.ButtonRole.RejectRole)
+        confirm = box.addButton(T("重建摘要"), QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         box.exec()
@@ -171,7 +193,7 @@ class ArchiveWindow(QDialog):
     def _summary_state(self):
         title = self.chatBox.currentData()
         busy = title in self.rebuilding
-        self.summaryLabel.setText("正在重建摘要…" if busy else "长期记忆摘要")
+        self.summaryLabel.setText(T("正在重建摘要…") if busy else T("长期记忆摘要"))
         self.rebuildButton.setEnabled(bool(title and self.on_rebuild and not busy
                                            and (self._data or {}).get("messages")))
 
@@ -179,7 +201,7 @@ class ArchiveWindow(QDialog):
         self.rebuilding.discard(title)
         if self.chatBox.currentData() == title:
             self.refresh()
-            self.summaryLabel.setText(status)
+            self.summaryLabel.setText(T(status))
 
     def delete_current(self):
         chat = self.chatBox.currentData()
@@ -187,13 +209,13 @@ class ArchiveWindow(QDialog):
             return
         count = len(self.store.load(chat).get("messages") or [])
         box = QMessageBox(self)
-        box.setWindowTitle("删除当前会话")
+        box.setWindowTitle(T("删除当前会话"))
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(f"删除「{chat}」的全部 {count} 条本地消息？")
-        box.setInformativeText("同时删除该会话的摘要和检索缓存，无法撤销。微信里的消息不受影响。继续采集时，屏幕上的消息可能再次存档。")
-        cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        remove = box.addButton("确认删除", QMessageBox.ButtonRole.DestructiveRole)
+        box.setText(T("删除「{chat}」的全部 {count} 条本地消息？").format(chat=chat, count=count))
+        box.setInformativeText(T("同时删除该会话的摘要和检索缓存，无法撤销。微信里的消息不受影响。继续采集时，屏幕上的消息可能再次存档。"))
+        cancel = box.addButton(T("取消"), QMessageBox.ButtonRole.RejectRole)
+        remove = box.addButton(T("确认删除"), QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         box.exec()
@@ -202,7 +224,7 @@ class ArchiveWindow(QDialog):
         try:
             self.on_delete(chat, count)
         except (OSError, RuntimeError) as exc:
-            QMessageBox.warning(self, "未完成删除", str(exc))
+            QMessageBox.warning(self, T("未完成删除"), T(str(exc)))
         self.refresh()
 
     def refresh(self):
@@ -212,7 +234,7 @@ class ArchiveWindow(QDialog):
         self.chatBox.blockSignals(True)
         self.chatBox.clear()
         for item in chats:
-            self.chatBox.addItem(f"{item['chat']} · {item['count']} 条", item["chat"])
+            self.chatBox.addItem(T("{chat} · {count} 条").format(**item), item["chat"])
         idx = self.chatBox.findData(current) if current else -1
         if chats:
             self.chatBox.setCurrentIndex(max(0, idx))
@@ -221,8 +243,8 @@ class ArchiveWindow(QDialog):
             self._data = None
             self._summary_state()
             self.summaryBox.setPlainText("")
-            self.text.setPlainText("还没有本地聊天存档。\n收到消息或补录历史后，这里会出现记录。")
-            self.countLabel.setText("0 条")
+            self.text.setPlainText(T("还没有本地聊天存档。\n收到消息或补录历史后，这里会出现记录。"))
+            self.countLabel.setText(T("0 条"))
             return
         self._show_chat()
 
@@ -249,19 +271,19 @@ class ArchiveWindow(QDialog):
         group = self.layerBox.currentData()
         if group and data:
             from core.memory_layers import describe
-            summary = describe(data, group)
+            summary = describe(data, group, T)
         self.summaryBox.setPlainText(summary)
         if shown:
             self.text.setPlainText("\n".join(
                 (f"#{m.get('id')} " if group else "") + format_message(m) for m in shown))
         elif query:
-            self.text.setPlainText("没有匹配的消息。")
+            self.text.setPlainText(T("没有匹配的消息。"))
         else:
-            self.text.setPlainText("这个会话还没有存档消息。")
+            self.text.setPlainText(T("这个会话还没有存档消息。"))
         if query:
-            self.countLabel.setText(f"匹配 {len(shown)} 条 / 共 {len(msgs)} 条")
+            self.countLabel.setText(T("匹配 {shown} 条 / 共 {count} 条").format(shown=len(shown), count=len(msgs)))
         else:
-            self.countLabel.setText(f"共 {len(msgs)} 条 · 摘要 {len(summary)} 字")
+            self.countLabel.setText(T("共 {count} 条 · 摘要 {size} 字").format(count=len(msgs), size=len(summary)))
 
     def showEvent(self, event):
         # 窗口重新露出时刷新一次，存档在后台更新了也能看到
@@ -273,11 +295,8 @@ class ArchiveWindow(QDialog):
 
 
 if __name__ == "__main__":
-    import os
-    import sys
     import tempfile
 
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from PySide6.QtWidgets import QApplication
     from core.memory import MemoryStore
 

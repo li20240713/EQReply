@@ -10,9 +10,11 @@ hiddenimports = [
     # spawn 出来的采集子进程按名字 import app.worker，再顺着它拉 capture/ocr；
     # 父进程这边 engine 也是运行时才走到，一并钉死，别指望静态分析都能扫出来
     "app.worker", "app.capture", "app.ocr", "app.fill", "app.overlay", "app.settings",
-   "app.version", "app.update", "app.debugwin", "app.archivewin",  # 后两个按需 import
+    "app.version", "app.update", "app.debugwin", "app.archivewin",
+    "app.contactwin", "app.preferencewin", "app.i18n",
     "core.engine", "core.draft", "core.jev_client", "core.questions", "core.providers",
-   "core.persona", "core.llm", "core.memory",
+    "core.persona", "core.llm", "core.memory", "core.memory_layers", "core.local_store",
+    "core.fast", "core.guard", "core.tone", "core.contact_profiles", "core.reply_preferences",
 ]
 datas, binaries = [], []
 # EQReply 只打包运行时所需的资源。

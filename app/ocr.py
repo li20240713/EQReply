@@ -304,5 +304,6 @@ class Reader:
         return new
 
     def _seen(self, who, name, text):
-        # 名字不参与判重：名字行滚出画面后同一条消息会从 her(LO) 变成 her，不能算新消息
-        return any(w == who and similar(t, text) for w, _, t in self.seen)
+        # 仅在昵称滚出画面时容忍缺失，两个已知成员的相同发言不能互相吞掉。
+        return any(w == who and (not n or not name or n == name) and similar(t, text)
+                   for w, n, t in self.seen)

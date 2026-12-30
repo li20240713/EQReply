@@ -547,14 +547,15 @@ def process_replies():
             continue
         value["answers"] = job["answers"]
         # 昵称相同不代表身份相同，带画像的结果只展示一次，不按标题复用。
-        chat_of(title)["result"] = None if job.get("profile") else value
         late = bool(job.get("shown"))
-        job["shown"] = value
+        if not late:
+            chat_of(title)["result"] = None if job.get("profile") else value
+            job["shown"] = value
         if title == ov.current_chat():
-            if late and len(value.get("local", [])) < 3:
-                ov.offer_late(value)
-            else:
+            if not late:
                 ov.show(value)
+            elif len(value.get("local", [])) < 3:
+                ov.offer_late(value)
         else:
             ov.set_busy(False)
     if job and not job.get("shown") and (job.get("error") or time.monotonic() >= job["deadline"]):
@@ -699,6 +700,9 @@ def delete_archive(title, count):
         state["job"] = None
         ov.set_busy(False)
     state.get("backfill_titles", set()).discard(title)
+    if title == state.get("chat"):
+        state["contact_epoch"] = state.get("contact_epoch", 0) + 1
+        pause_preferences()
     chats.pop(title, None)
     ov.forget_chat(title)
 
@@ -706,20 +710,22 @@ def delete_archive(title, count):
 def clear_archive():
     """设置页「清空聊天存档」：删掉 data/archive 下的全部会话存档，并清掉内存里的历史。
     只影响本地记忆，不动微信、不发消息；返回删掉的会话文件数。"""
-    removed = 0
+    store = get_memory()
     try:
-        removed = get_memory().clear()
-    except Exception:
-        traceback.print_exc()
-    for chat in chats.values():
-        chat["history"].clear()
-        chat["result"] = None
-        chat["rev"] += 1
-        chat["need_merge"] = False
-    state["job"] = None
-    ov.set_busy(False)
-    ov.invalidate_replies()
-    return removed
+        with store.write_lock:
+            semantic_core.clear_cache(store)
+            return store.clear()
+    finally:
+        # 部分文件已删除时也要作废旧任务和界面快照，错误交给设置页提示。
+        state["contact_epoch"] = state.get("contact_epoch", 0) + 1
+        state["job"] = None
+        pause_preferences()
+        state.get("backfill_titles", set()).clear()
+        for title in list(chats):
+            chats.pop(title)
+            ov.forget_chat(title)
+        ov.set_busy(False)
+        ov.invalidate_replies()
 
 
 def start_backfill():
@@ -728,6 +734,9 @@ def start_backfill():
     期间不触发 Jev/起草，作废在跑的分析，避免把旧消息当成新消息去回复。"""
     if state.get("backfill"):
         return True
+    if not settings.memory_enabled():
+        ov.set_status("请先开启长期记忆再补录历史", "warning")
+        return False
     if not state.get("chat") or not capture_on.is_set() or child is None:
         ov.set_status("先开启采集并打开聊天窗口，再开始补录历史", "warning")
         return False
@@ -834,7 +843,9 @@ def drain():
             continue
         if kind == "chat":  # 微信切了会话，界面跟过去（用户正浏览别的会话时也跟，微信是准的）
             state["contact_epoch"] = state.get("contact_epoch", 0) + 1
-            discard_profile_reply()
+            state["job"] = None
+            ov.invalidate_replies()
+            ov.set_busy(False)
             state["chat"] = msg[1]
             pause_preferences()
             ov.set_chat(msg[1])
@@ -877,6 +888,9 @@ def drain():
             _, title, snap, area = msg
             state["area"] = area
             if not state.get("backfill"):
+                continue
+            if not settings.memory_enabled():
+                stop_backfill()
                 continue
             try:
                 batch = []
@@ -933,6 +947,7 @@ def drain():
         _, title, new, area = msg
         state["area"] = area
         chat = chat_of(title)
+        chat["result"] = None
         chat["rev"] += 1  # 这个会话有新消息了，它在跑的分析作废
         if title == ov.current_chat():  # 看的是别的会话就别把人家的候选划掉
             ov.invalidate_replies()

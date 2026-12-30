@@ -604,7 +604,7 @@ class Overlay:
             bind(self.emptyTitle, "先设置，再开始", "setText")
             bind(self.emptyHint, "配置模型和人设，\n让建议更贴近你们的对话。", "setText")
         body.addWidget(self.empty)
-        self.lateButton = PushButton("查看模型回复")
+        self.lateButton = bind(PushButton(""), "查看模型回复")
         self.lateButton.hide()
         self.lateButton.clicked.connect(self._show_late)
         self._late = None
@@ -1046,6 +1046,8 @@ class Overlay:
     def _retranslate(self):
         """只重画文字，保留输入、控件状态和进行中的模型请求。"""
         i18n.retranslate(self.win)
+        if getattr(self, "_archiveWin", None) is not None:
+            self._archiveWin.retranslate()
         self._update_persona_count()  # 字数文案跟着换语言；占位模板由 bind 重放
         self._refresh_chips()         # 首页的人设/上下文胶囊跟着换语言
         self._refresh_history_text()
@@ -1170,6 +1172,9 @@ class Overlay:
         except Exception:
             self._settings_feedback("清空失败，请检查存档目录是否可写。", error=True)
             return
+        finally:
+            if getattr(self, "_archiveWin", None) is not None:
+                self._archiveWin.refresh()
         self._settings_feedback(T("已清空本地聊天存档（{count} 个会话）。").format(count=removed))
 
     def _open_archive(self):
@@ -1232,7 +1237,7 @@ class Overlay:
         return list(self.cands), self._sampleAction
 
     def _fill(self, index):
-        if self._busy or not self._current or index >= len(self.cands):
+        if self._busy or not self._current or self._chat != self._shown or index >= len(self.cands):
             return
         try:
             self.on_fill(self.cands[index])
@@ -1247,7 +1252,7 @@ class Overlay:
         self.set_status("已尝试填入，请确认内容后发送。", "success")
 
     def _copy(self, index):
-        if self._busy or not self._current or index >= len(self.cands):
+        if self._busy or not self._current or self._chat != self._shown or index >= len(self.cands):
             return
         self.app.clipboard().setText(self.cands[index])
         self._sampleAction = ("复制", index)
@@ -1434,7 +1439,7 @@ class Overlay:
         return self._shown
 
     def forget_chat(self, title):
-        for mapping in (self.feeds, self.hers, self.targets):
+        for mapping in (self.feeds, self.hers, self.targets, self.counts):
             mapping.pop(title, None)
         if self._shown == title:
             self.invalidate_replies()
@@ -1481,6 +1486,7 @@ class Overlay:
 
     def _switch_to(self, title):
         """换正在看的会话：记录、对方最近说、条数、上次的建议一起换过去。"""
+        self.invalidate_replies()
         self._shown = title
         self._feed_entries = list(self.feeds.get(title, []))
         self._refresh_history_text()
@@ -1556,7 +1562,7 @@ class Overlay:
         self._sampleAction = None
         self.cands = result["candidates"]
         self.set_busy(False)
-        self._current = bool(self.cands)
+        self._current = bool(self.cands) and self._chat == self._shown
         self._clear_cards()
         best = result.get("best_index", 0)
         if best not in range(len(self.cands)):
@@ -1568,6 +1574,7 @@ class Overlay:
         for index in ordered(levels, best):
             card = _ReplyCard(self, index, levels[index], primary=index == best and levels[index] == "high",
                               local=index in result.get("local", []))
+            card.set_available(self._current)
             self.replyBox.addWidget(card)
             self.cards.append(card)
         self.update_insight(result)

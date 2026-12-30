@@ -79,6 +79,10 @@ def _build(summary, messages, previous=None, removed=()):
                 record["closed"] = True
             groups[group][_identity(group, record["text"])] = record
 
+    # 旧版未标注的事实也可能被分到近期层。明确纠正后保留失效来源，防止检索回流。
+    for key in retired & old_topics.keys():
+        groups["facts"].setdefault(key, dict(old_topics[key], closed=True))
+
     for line in summary["text"].splitlines():
         group, text = _classify(line)
         key = _identity(group, text)
@@ -203,23 +207,25 @@ def for_update(data, chunk, terms, fit):
     return fit("\n".join([text] + [line for _, line in related])) if related else text
 
 
-def describe(data, group):
+def describe(data, group, translate=str):
     """在存档窗口核对来源，区分原文命中和只能回溯到一批消息的情况。"""
     try:
         entries = read(data["summary"], data["messages"]).get(group, [])
     except (ValueError, KeyError, TypeError, AttributeError):
-        return "无法读取分层，请查看原摘要。"
+        return translate("无法读取分层，请查看原摘要。")
     lines = []
     available = {m.get("id") for m in data.get("messages", [])}
     for row in entries:
         ids = row["source_ids"]
-        source = "原文" if row["source"] == "quote" else "批次"
-        refs = "、".join(f"#{n}" if n in available else f"#{n}（已清理）" for n in ids[:6]) or "无编号"
+        source = translate("原文" if row["source"] == "quote" else "批次")
+        refs = "、".join(f"#{n}" + ("" if n in available else translate("（已清理）"))
+                        for n in ids[:6]) or translate("无编号")
         if len(ids) > 6:
-            refs += f" 等 {len(ids)} 条"
-        state = f"{event_state(row)} · " if group == "events" else ("已失效 · " if row.get("closed") else "")
+            refs += translate(" 等 {count} 条").format(count=len(ids))
+        status = event_state(row) if group == "events" else ("已失效" if row.get("closed") else "")
+        state = translate(status) + " · " if status else ""
         lines.append(f"{row['text']}（{state}{source} {refs}）")
-    return "\n".join(lines) or "暂无记录"
+    return "\n".join(lines) or translate("暂无记录")
 
 
 def select(data, query, hits, *, budget, terms, format_hits, today=None):
@@ -248,7 +254,7 @@ def select(data, query, hits, *, budget, terms, format_hits, today=None):
                         inactive_batches.append((set(row["source_ids"]), terms(text)))
                     continue
                 overlap = len(query_terms & terms(text))
-                if group == "recent" and query_terms and not overlap:
+                if group == "recent" and not overlap:
                     continue
                 candidates.append((overlap * 4 + priority, group, f"- [{LABELS[group]}] {text}", ids))
 

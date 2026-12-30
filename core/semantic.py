@@ -140,16 +140,22 @@ def _cache_path(store, chat: str) -> str:
                         hashlib.sha1(chat.encode("utf-8")).hexdigest()[:20] + ".json")
 
 
-def clear_cache(store, chat):
+def clear_cache(store, chat=None):
     with store.write_lock:
-        path = _cache_path(store, chat)
-        for filename in (path, path + ".tmp"):
+        if chat is None:
+            root = os.path.join(os.path.dirname(store.root), "embeddings")
+            filenames = [os.path.join(root, name) for name in os.listdir(root)
+                         if re.fullmatch(r"[0-9a-f]{20}\.json(?:\.tmp)?", name)] if os.path.isdir(root) else []
+        else:
+            path = _cache_path(store, chat)
+            filenames = (path, path + ".tmp")
+        for filename in filenames:
             try:
                 os.remove(filename)
             except FileNotFoundError:
                 pass
         for key in list(_QUERY_CACHE):
-            if key[0] == chat:
+            if chat is None or key[0] == chat:
                 _QUERY_CACHE.pop(key, None)
 
 
@@ -217,7 +223,7 @@ def _ensure_vectors(store, chat: str, msgs: list[dict], query: str | None, *, re
             raise SemanticError("embedding 返回数量不对")
         off = 0
         with store.write_lock:
-            if revision != store.revisions.get(chat, 0):
+            if revision != store.summary_revision(chat):
                 return None, {}
             if need_query:
                 qvec = got[0]
@@ -251,7 +257,7 @@ def hybrid_retrieve(store, chat: str, query_texts, *, exclude_ids=(),
     if top_k <= 0:
         return []
     model = model or DEFAULT_EMBEDDING_MODEL
-    revision = store.revisions.get(chat, 0)
+    revision = store.summary_revision(chat)
     data = store.load(chat)
     msgs = data.get("messages", [])
     exclude = {int(x) for x in (exclude_ids or []) if str(x).lstrip("-").isdigit()}
@@ -298,7 +304,7 @@ def warm_cache(store, chat: str, *, provider: str = "openrouter",
                timeout: float = 60.0, embed_fn=None) -> dict:
     """后台预热：把当前存档里缺失的消息向量一次补齐（不查 query）。失败抛 SemanticError。"""
     model = model or DEFAULT_EMBEDDING_MODEL
-    revision = store.revisions.get(chat, 0)
+    revision = store.summary_revision(chat)
     msgs = store.load(chat).get("messages", [])
     before = len(_load_cache(store, chat, model).get("vectors") or {})
     _ensure_vectors(store, chat, msgs, None, revision=revision, model=model, provider=provider,

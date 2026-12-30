@@ -5,8 +5,10 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-import tempfile
+import threading
 import uuid
+
+from .local_store import serialized, write_json
 
 FIELDS = {
     "relationship": ("关系", 60),
@@ -49,6 +51,8 @@ def _clean(value, limit):
 class Profiles:
     """每份画像使用独立 id。同名联系人可用不同的本地备注区分。"""
 
+    write_lock = threading.RLock()
+
     def __init__(self, root):
         self.path = Path(root) / "contact_profiles.json"
 
@@ -57,6 +61,8 @@ class Profiles:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
+        except RecursionError as exc:
+            raise ValueError("文件嵌套过深") from exc
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("profiles"), dict):
             raise ValueError("画像文件格式异常，未覆盖本地数据。")
         for item in data["profiles"].values():
@@ -73,15 +79,9 @@ class Profiles:
         if not entries:
             self.path.unlink(missing_ok=True)
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False)
-        try:
-            with tmp:
-                json.dump({"version": 1, "profiles": entries}, tmp, ensure_ascii=False)
-            os.replace(tmp.name, self.path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        write_json(self.path, {"version": 1, "profiles": entries})
 
+    @serialized
     def save(self, contact, label, values, uid=None):
         if not contact:
             raise ValueError("请先打开私聊，或在群聊中选定回复对象。")
@@ -99,6 +99,7 @@ class Profiles:
         self._write(entries)
         return uid
 
+    @serialized
     def delete(self, uid):
         entries = self.entries()
         if uid in entries:
