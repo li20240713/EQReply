@@ -160,10 +160,13 @@ def clear_cache(store, chat=None):
 
 
 def _load_cache(store, chat: str, model: str) -> dict:
+    try:
+        from .local_store import read_json
+    except ImportError:
+        from local_store import read_json
     path = _cache_path(store, chat)
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = read_json(path)
         if isinstance(data, dict) and data.get("model") == model and isinstance(data.get("vectors"), dict):
             return data
     except (OSError, ValueError):
@@ -172,17 +175,17 @@ def _load_cache(store, chat: str, model: str) -> dict:
 
 
 def _save_cache(store, chat: str, data: dict, keys: set[str]) -> None:
+    try:
+        from .local_store import write_json
+    except ImportError:
+        from local_store import write_json
     vectors = {k: v for k, v in (data.get("vectors") or {}).items() if k in keys}
     data["vectors"] = vectors
     path = _cache_path(store, chat)
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        pass  # 缓存写失败不影响本次检索
+        write_json(path, data)
+    except (OSError, ValueError):
+        pass  # 缓存写失败或加密库未解锁时不影响本次检索，且绝不降级写明文
 
 
 def _call_embedder(texts: list[str], *, model: str, provider: str,

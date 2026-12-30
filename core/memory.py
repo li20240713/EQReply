@@ -22,10 +22,10 @@ from difflib import SequenceMatcher
 
 if __package__:
     from . import memory_layers
-    from .local_store import serialized as _serialized, write_json
+    from .local_store import read_json, serialized as _serialized, write_json
 else:
     import memory_layers
-    from local_store import serialized as _serialized, write_json
+    from local_store import read_json, serialized as _serialized, write_json
 
 DEFAULT_ARCHIVE_LIMIT = 1000
 DEFAULT_SUMMARY_EVERY = 20
@@ -256,8 +256,7 @@ class MemoryStore:
     def _read(self, chat):
         # 写操作只允许从确实不存在的存档起步，不能把解析失败或读盘失败当作新会话。
         try:
-            with open(self._path(chat), encoding="utf-8-sig") as f:
-                return self._validate(json.load(f), chat)
+            return self._validate(read_json(self._path(chat)), chat)
         except FileNotFoundError:
             return self._empty(chat)
         except RecursionError as exc:
@@ -701,8 +700,7 @@ class MemoryStore:
             if not name.endswith(".json"):
                 continue
             try:
-                with open(os.path.join(self.root, name), encoding="utf-8-sig") as f:
-                    data = json.load(f)
+                data = read_json(os.path.join(self.root, name))
                 chat = data.get("chat") if isinstance(data, dict) else None
                 if not isinstance(chat, str) or os.path.basename(self._path(chat)) != name:
                     continue

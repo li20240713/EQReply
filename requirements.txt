@@ -13,6 +13,7 @@ anthropic                     # Anthropic Messages
 google-genai                  # Google Gemini
 
 winsdk                        # Windows.Media.Ocr: the ko/ja recognizers RapidOCR's zh/en models lack
+cryptography>=42              # AES-256-GCM / HKDF-SHA256 / Scrypt for local archive encryption (#18)
 
 # optional, only for the two old UIA probes (already disproved; install to reproduce)
 # uiautomation                # probe_win.py / probe_win2.py

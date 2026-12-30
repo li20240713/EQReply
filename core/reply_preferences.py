@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import threading
 
-from .local_store import serialized, write_json
+from .local_store import read_json, serialized, write_json
 from . import guard, tone
 
 MIN_SAMPLES = 3
@@ -85,7 +85,7 @@ class Preferences:
 
     def _read(self):
         try:
-            data = json.loads(self.path.read_text(encoding="utf8"))
+            data = read_json(self.path, encoding="utf8")
         except FileNotFoundError:
             return {}
         except RecursionError as exc:

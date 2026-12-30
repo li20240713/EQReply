@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 import uuid
 
-from .local_store import serialized, write_json
+from .local_store import read_json, serialized, write_json
 
 FIELDS = {
     "relationship": ("关系", 60),
@@ -58,7 +58,7 @@ class Profiles:
 
     def entries(self):
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = read_json(self.path, encoding="utf-8")
         except FileNotFoundError:
             return {}
         except RecursionError as exc:
