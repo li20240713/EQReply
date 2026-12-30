@@ -19,8 +19,21 @@ from collections import deque
 instance = None
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    if "--preflight-check" in sys.argv:
+        import json
+        from app.windows_env import run_preflight
+
+        result = run_preflight(
+            require_exe=getattr(sys, "frozen", False),
+            probe_ocr="--probe-ocr" in sys.argv,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        raise SystemExit(0 if result["ok"] else 1)
     from app.instance import Instance
-    instance = Instance(r"Local\EQReply.StartupTest") if "--startup-check" in sys.argv else Instance()
+    _inst_name = os.environ.get("EQREPLY_INSTANCE_NAME") or (
+        r"Local\EQReply.StartupTest" if "--startup-check" in sys.argv else None
+    )
+    instance = Instance(_inst_name)
     if not instance.primary:
         raise SystemExit(0)
 

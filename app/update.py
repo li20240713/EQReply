@@ -1,11 +1,50 @@
 # -*- coding: utf-8 -*-
-"""查 GitHub 最新 Release，只拿版本号和链接。离线/限流/GFW 一律返回 None，绝不抛异常、绝不重试。"""
+"""查 GitHub 最新 Release，拿版本号、链接以及 Windows 更新包与 SHA-256 校验资产信息。
+离线/限流/GFW 一律返回 None，绝不抛异常、绝不重试。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
+import re
 import urllib.request
 
 _API = "https://api.github.com/repos/li20240713/EQReply/releases/latest"
+_HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
+
+
+@dataclass(frozen=True)
+class ReleaseInfo:
+    version: str
+    html_url: str
+    asset_name: str = ""
+    asset_url: str = ""
+    asset_size: int = 0
+    sha256_url: str = ""
+    sha256: str = ""
+
+
+def parse_sha256_text(text: str, asset_name: str = "") -> str | None:
+    """从 .sha256 或 SHA256SUMS 文本中提取目标资产的 64 位小写 SHA-256。"""
+    if not text:
+        return None
+    target = asset_name.strip().lower()
+    fallback = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _HEX64.search(line)
+        if not m:
+            continue
+        digest = m.group(1).lower()
+        rest = line[m.end():].strip().lstrip("*").strip()
+        if target and rest:
+            fname = rest.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if fname == target:
+                return digest
+        if fallback is None and (not target or not rest):
+            fallback = digest
+    return fallback
 
 
 def parse_version(v: str) -> tuple[int, ...] | None:
@@ -17,9 +56,8 @@ def parse_version(v: str) -> tuple[int, ...] | None:
     return tuple(int(s) for s in segs)
 
 
-def check_latest(current: str, timeout=6) -> tuple[str, str] | None:
-    """current 不是纯数字版本（源码跑/开发版）→ 直接跳过，不发请求，源码用户不会被打扰。
-    latest 比 current 严格新才返回 (最新版本号, Release 页链接)；否则/任何异常都是 None。"""
+def check_release(current: str, timeout=6) -> ReleaseInfo | None:
+    """查最新 Release 及 Windows x64 zip / sha256 资产元数据；无更新或任何异常返回 None。"""
     cur = parse_version(current)
     if cur is None:
         return None
@@ -36,9 +74,58 @@ def check_latest(current: str, timeout=6) -> tuple[str, str] | None:
         latest = parse_version(tag)
         if latest is None or not url or latest <= cur:
             return None
-        return tag, url
+        assets = data.get("assets") or []
+        asset_name = ""
+        asset_url = ""
+        asset_size = 0
+        sha256_url = ""
+        sha256 = ""
+        for item in assets:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            dl = str(item.get("browser_download_url") or "")
+            low = name.lower()
+            if low.endswith(".zip") and "windows" in low and not asset_url:
+                asset_name = name
+                asset_url = dl
+                try:
+                    asset_size = int(item.get("size") or 0)
+                except (TypeError, ValueError):
+                    asset_size = 0
+                digest_field = str(item.get("digest") or "")
+                if digest_field.lower().startswith("sha256:"):
+                    cand = digest_field.split(":", 1)[1].strip().lower()
+                    if re.fullmatch(r"[0-9a-f]{64}", cand):
+                        sha256 = cand
+            elif (low.endswith(".sha256") or low == "sha256sums.txt") and not sha256_url:
+                sha256_url = dl
+        if not sha256 and sha256_url:
+            for item in assets:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "")
+                if asset_name and name.lower() == (asset_name + ".sha256").lower():
+                    sha256_url = str(item.get("browser_download_url") or sha256_url)
+                    break
+        return ReleaseInfo(
+            version=tag,
+            html_url=url,
+            asset_name=asset_name,
+            asset_url=asset_url,
+            asset_size=asset_size,
+            sha256_url=sha256_url,
+            sha256=sha256,
+        )
     except Exception:
         return None
+
+
+def check_latest(current: str, timeout=6) -> tuple[str, str] | None:
+    """current 不是纯数字版本（源码跑/开发版）→ 直接跳过，不发请求，源码用户不会被打扰。
+    latest 比 current 严格新才返回 (最新版本号, Release 页链接)；否则/任何异常都是 None。"""
+    info = check_release(current, timeout=timeout)
+    return (info.version, info.html_url) if info else None
 
 
 if __name__ == "__main__":

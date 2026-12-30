@@ -14,10 +14,16 @@ from __future__ import annotations
 import asyncio
 
 import numpy as np
-from winsdk.windows.globalization import Language
-from winsdk.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
-from winsdk.windows.media.ocr import OcrEngine
-from winsdk.windows.security.cryptography import CryptographicBuffer
+
+try:
+    from winsdk.windows.globalization import Language
+    from winsdk.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
+    from winsdk.windows.media.ocr import OcrEngine
+    from winsdk.windows.security.cryptography import CryptographicBuffer
+    _WINSDK_IMPORT_ERROR: Exception | None = None
+except Exception as _exc:
+    Language = BitmapAlphaMode = BitmapPixelFormat = SoftwareBitmap = OcrEngine = CryptographicBuffer = None
+    _WINSDK_IMPORT_ERROR = _exc
 
 GAP = 0.8    # split a line into runs where the gap between words exceeds this * word height
 SCALE = 2    # nearest-neighbour upscale before recognition: on a 760px-wide KakaoTalk window it
@@ -25,6 +31,8 @@ SCALE = 2    # nearest-neighbour upscale before recognition: on a 760px-wide Kak
 
 
 def available(lang: str | None = None) -> bool:
+    if OcrEngine is None:
+        return False
     try:
         return _engine_for(lang) is not None
     except Exception:
@@ -32,6 +40,8 @@ def available(lang: str | None = None) -> bool:
 
 
 def _engine_for(lang: str | None):
+    if OcrEngine is None:
+        raise RuntimeError(f"winsdk 未安装或不可用：{_WINSDK_IMPORT_ERROR}")
     if lang:
         return OcrEngine.try_create_from_language(Language(lang))
     return OcrEngine.try_create_from_user_profile_languages()

@@ -17,6 +17,11 @@ python -m pip install -r requirements.txt pyinstaller || goto :fail
 echo Building ...
 pyinstaller --noconfirm --clean jev.spec || goto :fail
 
+echo Copying license and notices ...
+for %%F in (LICENSE NOTICE PRIVACY.md CHANGELOG.md) do (
+    if exist "%%F" copy /y "%%F" "dist\jev-chat-windows\%%F" >nul || goto :fail
+)
+
 echo.
 echo Build OK.
 echo   %cd%\dist\jev-chat-windows\jev-chat-windows.exe
