@@ -113,6 +113,30 @@ def discard_profile_reply():
         ov.invalidate_replies()
 
 
+def _profile_messages(active):
+    if not active:
+        return []
+    seen_ids = set()
+    items = []
+    try:
+        if settings.memory_enabled():
+            for m in get_memory().load(active.title).get("messages", []):
+                if isinstance(m, dict):
+                    mid = m.get("id")
+                    if isinstance(mid, int) and not isinstance(mid, bool):
+                        seen_ids.add(mid)
+                    items.append(m)
+    except Exception:
+        pass
+    for raw in list(chats.get(active.title, {}).get("history", [])):
+        if isinstance(raw, (tuple, list)) and len(raw) >= 2:
+            mid = raw[3] if len(raw) > 3 else None
+            if isinstance(mid, int) and not isinstance(mid, bool) and mid in seen_ids:
+                continue
+            items.append(raw)
+    return items
+
+
 def open_profiles():
     from app.contactwin import ContactDialog
 
@@ -120,7 +144,11 @@ def open_profiles():
     epoch = state.get("contact_epoch", 0)
     profiles = Profiles(settings.data_dir())
     try:
-        dialog = ContactDialog(profiles, active, ov.win)
+        dialog = ContactDialog(
+            profiles, active, ov.win,
+            messages=_profile_messages(active),
+            epoch_fn=lambda: state.get("contact_epoch", 0),
+        )
         try:
             dialog.exec()
         finally:
