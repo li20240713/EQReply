@@ -195,6 +195,8 @@ class MemoryStore:
     """每个会话一个 JSON 存档。读写都在主进程；每次操作重新读文件，避免多线程状态不一致。"""
 
     write_lock = threading.RLock()
+    _shared_revisions: dict[tuple[str, str], int] = {}
+    _shared_clear_epoch: dict[str, int] = {}
 
     def __init__(self, root: str, limit: int = DEFAULT_ARCHIVE_LIMIT):
         self.revisions = {}
@@ -203,8 +205,26 @@ class MemoryStore:
         os.makedirs(self.root, exist_ok=True)
         self.limit = max(50, int(limit))
 
+    def _root_key(self) -> str:
+        return os.path.normcase(os.path.abspath(self.root))
+
+    def _bump_revision(self, chat: str) -> None:
+        key = (self._root_key(), chat)
+        nxt = max(self.revisions.get(chat, 0), MemoryStore._shared_revisions.get(key, 0)) + 1
+        self.revisions[chat] = nxt
+        MemoryStore._shared_revisions[key] = nxt
+
+    def _bump_clear_epoch(self) -> None:
+        rk = self._root_key()
+        nxt = max(self.clear_epoch, MemoryStore._shared_clear_epoch.get(rk, 0)) + 1
+        self.clear_epoch = nxt
+        MemoryStore._shared_clear_epoch[rk] = nxt
+
     def summary_revision(self, chat):
-        return self.clear_epoch, self.revisions.get(chat, 0)
+        rk = self._root_key()
+        epoch = max(self.clear_epoch, MemoryStore._shared_clear_epoch.get(rk, 0))
+        rev = max(self.revisions.get(chat, 0), MemoryStore._shared_revisions.get((rk, chat), 0))
+        return epoch, rev
 
     def _path(self, chat: str) -> str:
         digest = hashlib.sha1(str(chat).encode("utf-8")).hexdigest()[:20]
@@ -453,6 +473,97 @@ class MemoryStore:
         return memory_layers.select(self.load(chat), query, hits, budget=budget,
                                     terms=_terms, format_hits=format_relevant, today=today)
 
+    def list_memory(self, chat: str, group: str, *, include_inactive: bool = True,
+                    today=None, timeline=None) -> list[dict]:
+        """只读列出分层记忆条目（旧存档按需投影，不改写磁盘）。"""
+        return memory_layers.list_entries(
+            self.load(chat), group, include_inactive=include_inactive,
+            today=today, timeline=timeline,
+        )
+
+    @_serialized
+    def _mutate_memory(self, chat: str, mutator) -> dict:
+        data = self._read(chat)
+        now = _now()
+        result = mutator(data, now)
+        data["updated_at"] = now
+        self._write(chat, data)
+        self._bump_revision(chat)
+        return result
+
+    def add_memory_item(self, chat: str, group: str, text: str, *,
+                        until=None, kind=None, today=None) -> dict:
+        """手动新增一条长期事实、重要事件或待办并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.add_entry(
+                data, group, text, until=until, kind=kind, now=now, today=today,
+            ),
+        )
+
+    def edit_memory_item(self, chat: str, group: str, index: int, *,
+                         text=memory_layers._UNSET, until=memory_layers._UNSET,
+                         kind=memory_layers._UNSET, reason=None, today=None) -> dict:
+        """手动更正单条事实、事件或待办并原子落盘（旧存档按需迁移）。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.edit_entry(
+                data, group, index, text=text, until=until, kind=kind,
+                reason=reason, now=now, today=today,
+            ),
+        )
+
+    def delete_memory_item(self, chat: str, group: str, index: int, *,
+                           reason=None, today=None) -> dict:
+        """删除单条长期事实或事件/待办并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.delete_entry(
+                data, group, index, reason=reason, now=now, today=today,
+            ),
+        )
+
+    def cancel_memory_item(self, chat: str, group: str, index: int, *,
+                           reason=None, today=None) -> dict:
+        """将事件/待办标记为已取消并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.cancel_entry(
+                data, group, index, reason=reason, now=now, today=today,
+            ),
+        )
+
+    def complete_memory_item(self, chat: str, index: int, *,
+                             reason=None, today=None) -> dict:
+        """将事件/待办标记为已完成并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.complete_entry(
+                data, index, reason=reason, now=now, today=today,
+            ),
+        )
+
+    def reschedule_memory_item(self, chat: str, index: int, new_until: str, *,
+                               new_text=None, reason=None, kind=None, today=None) -> dict:
+        """将事件/待办改期并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.reschedule_entry(
+                data, index, new_until, new_text=new_text, reason=reason,
+                kind=kind, now=now, today=today,
+            ),
+        )
+
+    def set_memory_expiry(self, chat: str, group: str, index: int, until: str | None, *,
+                          reason=None, today=None) -> dict:
+        """为单条记忆设置或清除有效期并原子落盘。"""
+        return self._mutate_memory(
+            chat,
+            lambda data, now: memory_layers.set_expiry(
+                data, group, index, until, reason=reason, now=now, today=today,
+            ),
+        )
+
     def summarized_ids(self, chat: str) -> set[int]:
         """已经被摘要覆盖的消息 id 集合；兼容只有 through_id 的旧存档。"""
         data = self.load(chat)
@@ -688,7 +799,7 @@ class MemoryStore:
         data["summary"] = {"text": "", "through_id": 0, "included_ids": [], "updated_at": ""}
         data["updated_at"] = _now()
         self._write(chat, data)
-        self.revisions[chat] = self.revisions.get(chat, 0) + 1
+        self._bump_revision(chat)
 
     def list_chats(self) -> list[dict]:
         """列出所有有内容的会话存档（按最近更新排序），给「查看聊天存档」用。"""
@@ -711,7 +822,11 @@ class MemoryStore:
                 continue
             count = len(data["messages"])
             summary_chars = len(data["summary"]["text"])
-            if not chat or (count == 0 and summary_chars == 0):
+            layers = data["summary"].get("layers")
+            has_layers = isinstance(layers, dict) and any(
+                layers.get(g) for g in ("facts", "events", "recent")
+            )
+            if not chat or (count == 0 and summary_chars == 0 and not has_layers):
                 continue
             out.append({"chat": chat, "count": count, "summary_chars": summary_chars,
                         "updated_at": str(data.get("updated_at") or "")})
@@ -731,10 +846,10 @@ class MemoryStore:
                 os.remove(path)
             except FileNotFoundError:
                 return 0
-            self.revisions[chat] = self.revisions.get(chat, 0) + 1
+            self._bump_revision(chat)
             return 1
         removed = 0
-        self.clear_epoch += 1
+        self._bump_clear_epoch()
         for name in os.listdir(self.root):
             if not re.fullmatch(r"[0-9a-f]{20}\.json(?:\.tmp)?", name):
                 continue
@@ -1189,7 +1304,7 @@ def proofread_archive(store: MemoryStore, chat: str, *, provider: str,
         current["updated_at"] = now
         store._write(chat, current)
         if changed or deleted:
-            store.revisions[chat] = store.revisions.get(chat, 0) + 1
+            store._bump_revision(chat)
     return {"checked": checked, "changed": changed, "deleted": len(deleted),
             "examples": examples[:6]}
 
