@@ -235,6 +235,7 @@ class ArchiveTests(unittest.TestCase):
         cap.settled.side_effect=frames
         with patch.multiple(worker,Capture=Mock(return_value=cap),unminimize=Mock(),
                             read_title=Mock(side_effect=["甲","服务号","","乙"]),Reader=Mock()) as _:
+            worker.Reader.return_value.read.return_value=[("her",None,"模拟消息",10,None)]
             worker.Reader.return_value.new_lines.return_value=[("her",None,"模拟消息",None)]
             worker.run(q,0,enabled,debug,"wechat")
             self.assertEqual(worker.Reader.return_value.read.call_count,2)

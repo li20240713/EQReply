@@ -49,12 +49,14 @@ class Scheduler:
         self.health = {}
         self.closed = False
         self.epoch = 0
+        self.changed_at = time.monotonic()
         self.no_stream = set()
         self.stats = {}
 
     def invalidate(self, close=False):
         with self.cv:
             self.epoch += 1
+            self.changed_at = time.monotonic()
             self.closed = close
             self.cv.notify_all()
 

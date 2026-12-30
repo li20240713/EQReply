@@ -28,7 +28,7 @@ from core.questions import JUDGE_QUESTIONS, build_state
 from core.jev_client import ask
 from core import memory as memory_core
 from core.voice import voice_profile
-from core.reply_preferences import Preferences, scenario
+from core.reply_preferences import Preferences, AutoPreferences, scenario
 from core import semantic as semantic_core
 from app.i18n import T
 
@@ -301,6 +301,21 @@ def pause_preferences():
             chats[job["title"]]["result"] = None
 
 
+def learn_live(title, chat, new, anchor, observed, prior, candidates):
+    if (not anchor or len(new) != 1 or observed < runtime.pool.changed_at
+            or not settings.auto_learn() or (preferences and preferences.active)
+            or not chat["history"] or chat["history"][-1][:2] != ("me", new[0][2])):
+        return False
+    owner = preference_owner(title)
+    if not owner or title != ov.current_chat():
+        return False
+    try:
+        keep = context_window.choose(prior, owner[2] or None, settings.context())
+        return AutoPreferences(settings.data_dir()).learn(owner, prior, anchor, new[0], keep, candidates)
+    except (OSError, ValueError):
+        return None
+
+
 def open_preferences():
     from app.preferencewin import PreferenceDialog
 
@@ -321,7 +336,8 @@ def open_preferences():
                 and chat.get("rev") == revision)
 
     choices, action = ov.preference_choices() if owner else ([], None)
-    dialog = PreferenceDialog(preferences, owner, kind, choices, action, valid, ov.win)
+    dialog = PreferenceDialog(preferences, owner, kind, choices, action, valid, ov.win,
+                              automatic=AutoPreferences(settings.data_dir()), enabled=settings.auto_learn())
     try:
         dialog.exec()
     finally:
@@ -495,6 +511,8 @@ def analyze_bg(job):
         if (job.get("style_hint") and preferences and preferences.active
                 and job["style_activation"] is preferences.activation):
             memory = dict(memory or {}, voice=job["style_hint"])
+        if job.get("auto_hint") and settings.auto_learn():
+            memory = dict(memory or {}, voice=job["auto_hint"])
         if settings.has_jev_key():
             threading.Thread(target=insight_bg, args=(job,memory), daemon=True).start()
         if job.get("profile"):
@@ -585,7 +603,7 @@ def process_replies():
             ov.show(value)
         else:
             ov.set_busy(False)
-    if job and job.get("style_hint"):
+    if job and (job.get("style_hint") or job.get("auto_hint")):
         # 同名标题可能再次出现，使用偏好起草的结果不按标题缓存。
         chat_of(job["title"])["result"] = None
 
@@ -631,6 +649,11 @@ def start_analyze(title, msgs, *, profile=None):
         if owner == preferences.active and owner[2] == (target or ""):
             job["style_activation"] = preferences.activation
             job["style_hint"] = preferences.hint(owner, scenario(msgs, target, job["keep"]))
+    elif not profile and settings.auto_learn() is True:
+        owner = preference_owner(title)
+        if owner and owner[2] == (target or "") and (not target or msgs[-1][2] == target):
+            kind = scenario(msgs, target, job["keep"])
+            job["auto_hint"] = AutoPreferences(settings.data_dir()).suggestion(owner, kind)
     ov.set_busy(True)
     count = min(len(guard.focus(msgs, target)), job["keep"])
     ov.set_status(lambda: T("参考最近 {count} 条，正在生成…").format(count=count), "busy")
@@ -966,9 +989,14 @@ def drain():
                 traceback.print_exc()
                 ov.set_status("补录时存档失败，请检查 data/archive 是否可写", "warning")
             continue
-        _, title, new, area = msg
+        _, title, new, area = msg[:4]
+        anchor, observed = msg[4:] if len(msg) == 6 else (None, 0)
         state["area"] = area
         chat = chat_of(title)
+        prior = list(chat["history"]) if anchor else []
+        previous_job = state.get("job") or {}
+        shown = previous_job.get("shown") or {}
+        candidates = shown.get("candidates", []) if previous_job.get("title") == title else []
         chat["result"] = None
         chat["rev"] += 1  # 这个会话有新消息了，它在跑的分析作废
         if title == ov.current_chat():  # 看的是别的会话就别把人家的候选划掉
@@ -1051,13 +1079,19 @@ def drain():
             state["job"] = None
             ov.set_busy(False)
             continue
+        learned = False
+        if anchor and not old_batch_changed:
+            learned = learn_live(title, chat, new, anchor, observed, prior, candidates)
         if new[-1][0] == "her":  # 只有对方最新说话才值得分析
             msgs = list(chat["history"])
             start_analyze(title, msgs)
         else:
             state["job"] = None
             ov.set_busy(False)
-            ov.set_status("你已回复，等待对方的新消息")
+            if learned is None:
+                ov.set_status("自动学习未保存，请检查本地偏好文件", "warning")
+            else:
+                ov.set_status("已学习本次回复风格" if learned else "你已回复，等待对方的新消息")
 
 
 def _auto_scroll_tick():

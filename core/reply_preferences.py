@@ -93,6 +93,8 @@ class Preferences:
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("groups"), dict):
             raise ValueError("无法识别本地偏好文件。")
         allowed = {"samples", "chars", "sentences", "emoji", "其他结尾", *ENDINGS, *PARTICLES}
+        if isinstance(self, AutoPreferences):
+            allowed.update(("same","edited","different"))
         for key, group in data["groups"].items():
             if not re.fullmatch(r"[0-9a-f]{64}", key) or not isinstance(group, dict):
                 raise ValueError("无效的对象标识。")
@@ -133,9 +135,12 @@ class Preferences:
     def confirm(self, owner, kind, sample):
         if not owner or owner != self.active or kind not in SCENES:
             raise ValueError("学习已暂停或本场景不适用。")
-        counts = features(sample)
+        self._add(owner, self.alias, kind, features(sample))
+
+    @serialized
+    def _add(self, owner, alias, kind, counts):
         groups = self._read()
-        current = groups.setdefault(_key(owner, self.alias), {}).setdefault(kind, {})
+        current = groups.setdefault(_key(owner, alias), {}).setdefault(kind, {})
         for name, n in counts.items():
             current[name] = current.get(name, 0) + n
         self._write(groups)
@@ -164,3 +169,47 @@ class Preferences:
     def reset_all(self):
         self.path.unlink(missing_ok=True)
         self.pause()
+
+
+class AutoPreferences(Preferences):
+    """Only aggregate counts from live OCR. Manual examples stay separate."""
+    def __init__(self, root):
+        super().__init__(root)
+        self.path = Path(root) / "automatic_style.json"
+
+    def learn(self, owner, rows, anchor, outgoing, keep, candidates=()):
+        if not owner or not anchor or not rows or not outgoing or outgoing[0] != "me":
+            return False
+        last = rows[-1]
+        member = (last[2] if len(last) > 2 else None) or ""
+        if (last[0] != "her" or member != owner[2] or
+                len(anchor) != 3 or anchor[0] != "her" or anchor[2] != last[1] or (anchor[1] or "") != member):
+            return False
+        sample = outgoing[2].strip()
+        if not sample or len(sample) > 500 or re.search(r"https?://|^\[.*\]$|验证码|密码|\d{7,}", sample):
+            return False
+        kind = scenario(rows, owner[2] or None, keep)
+        if any(guard.RISK.search(str(row[1])) for row in rows[-4:]):
+            return False
+        if not kind or guard.RISK.search(sample) or not scenario([("her", sample)], None, 1):
+            return False
+        counts = features(sample)
+        if candidates:
+            from difflib import SequenceMatcher
+            similarity = max((SequenceMatcher(None,sample,c[:500]).ratio()
+                              for c in candidates if isinstance(c,str)), default=0)
+            counts["same" if similarity == 1 else "edited" if similarity >= .65 else "different"] = 1
+        self._add(owner, "", kind, counts)
+        return True
+
+    def suggestion(self, owner, kind):
+        if not owner or kind not in SCENES:
+            return ""
+        try:
+            stats = self.stats(owner).get(kind)
+        except (OSError, ValueError):
+            return ""
+        if not stats or stats["samples"] < MIN_SAMPLES:
+            return ""
+        return ("从同一对象和场景下本人已发送的回复提取的风格统计：" + describe(stats)
+                + "仅参考表达习惯，不复述统计。明确设置、沟通边界和当前场景优先。")

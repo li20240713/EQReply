@@ -731,6 +731,15 @@ class Overlay:
         bind(self.targetSwitch, "群聊指定回复对象", "setAccessibleName")
         target_row.addWidget(self.targetSwitch)
         box.addLayout(target_row)
+        learn_row = QHBoxLayout()
+        learn_row.addWidget(_tlabel("自动学习我的聊天风格", 13), 1)
+        self.learnSwitch = SwitchButton()
+        bind(self.learnSwitch, "开", "setOnText")
+        bind(self.learnSwitch, "关", "setOffText")
+        bind(self.learnSwitch, "自动学习我的聊天风格", "setAccessibleName")
+        bind(self.learnSwitch, "按会话和场景统计新回复，不另存原文。同名会话可能混用。", "setToolTip")
+        learn_row.addWidget(self.learnSwitch)
+        box.addLayout(learn_row)
         body.addWidget(preference)
 
         # 长期记忆（v0.3）：本地存档 + 滚动摘要 + 相关历史检索。默认开；关掉退回只带最近 context 条。
@@ -1122,6 +1131,7 @@ class Overlay:
         self.contextBox.setValue(settings.context())
         self._refresh_chips()
         self.targetSwitch.setChecked(settings.reply_target())
+        self.learnSwitch.setChecked(settings.auto_learn())
         self._set_group(self.jev, settings.jev_provider(), settings.jev_model())
         self._set_group(self.draft, settings.draft_provider(), settings.draft_model())
         self.baseEdit.setText(settings.draft_base_url())
@@ -1165,6 +1175,7 @@ class Overlay:
                           draft_model_text=self.draft.modelBox.text().strip(),
                           draft_base_url_text=base,
                           reply_target_on=self.targetSwitch.isChecked(),
+                          auto_learn_on=self.learnSwitch.isChecked(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
                           memory_enabled_on=self.memorySwitch.isChecked(),

@@ -117,6 +117,10 @@ def data_dir() -> str:
     return os.path.join(_ROOT, "data")
 
 
+def auto_learn() -> bool:
+    return _read("auto_learn", False) is True
+
+
 def memory_enabled() -> bool:
     """长期记忆总开关：关掉就退回只带最近 context 条，不读也不写存档。"""
     v = _read("memory_enabled", _DEFAULT_MEMORY)
@@ -323,6 +327,7 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
          draft_base_url_text: str | None = None, reply_target_on: bool | None = None,
          thinking_on: bool | None = None, check_update_on: bool | None = None,
          debug_view_on: bool | None = None, lang_text: str | None = None,
+         auto_learn_on: bool | None = None,
          memory_enabled_on: bool | None = None,
          backfill_pages_n: int | None = None,
          semantic_enabled_on: bool | None = None,
@@ -369,6 +374,7 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
         "thinking": flag(thinking_on, thinking),
         "check_update": flag(check_update_on, check_update),
         "debug_view": flag(debug_view_on, debug_view),
+        "auto_learn": flag(auto_learn_on, auto_learn),
         "memory_enabled": flag(memory_enabled_on, memory_enabled),
         "semantic_enabled": flag(semantic_enabled_on, semantic_enabled),
         "embedding_model": (embedding_model() if embedding_model_text is None

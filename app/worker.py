@@ -31,6 +31,17 @@ def _packet(full, area, title, reader, lines):
             "ocr_ms": reader.last_ms if reader else 0, "ts": time.time()}
 
 
+def live_anchor(previous, title, lines, new):
+    """Only accept a single new outgoing line below the previous visible tail."""
+    if not previous or len(new) != 1 or new[0][0] != "me" or len(lines) < 2:
+        return None
+    before, after = lines[-2:]
+    if (before[0] == "her" and previous == (title, before[:3])
+            and after[:3] == new[0][:3] and after[3] > before[3]):
+        return before[:3]
+    return None
+
+
 def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
     """enabled 置位=采集，清掉=暂停。暂停时停掉 WGC 会话（Windows 那圈黄色采集边框也跟着没了），
     恢复时重开一个；readers 一直留着，去重状态不丢，恢复后不会把屏幕上的旧消息再报一遍。
@@ -42,9 +53,11 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
     last_backfill_sig = None  # 上一次发过的补录快照，屏幕没动就不重复发
     title, head = "", None  # 当前会话名 / 上一帧的头部像素
     last_area = None  # 上次发给父进程的 4 元组，变了才再发一次
+    previous = None
     warned = False  # 消息区识别失败是否已经报过，拖窗口时别每帧刷一条
     while True:
         if not enabled.is_set():
+            previous = None
             if cap is not None:
                 cap.stop()
                 cap = None
@@ -86,6 +99,7 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                             name = raw  # 会话标题是存档和偏好的边界，不能按消息相似度合并
                             head = crop.copy()
                 if not name:
+                    previous = None
                     if not warned:
                         q.put(("nonchat",))
                         warned = True
@@ -108,6 +122,8 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                         reader.last_known_ts = None
                     lines = reader.read(full[y0:y1, x0:x1], bg)
                     new = reader.new_lines(lines)
+                    anchor = live_anchor(previous, title, lines, new)
+                    previous = (title, lines[-1][:3]) if lines and not backfilling and lines[-1][0] == "her" else None
                     # 补录模式：把当前可见的整屏消息按旧→新发给父进程做序列合并；
                     # 正常模式仍只发已知行下方的新消息（往上滚出来的旧消息不算新消息）。
                     if backfilling:
@@ -118,7 +134,7 @@ def run(q, hwnd, enabled, debug_on, app_key=None, backfill_on=None):
                             last_backfill_sig = sig
                     elif new:
                         last_backfill_sig = None
-                        q.put(("lines", title, new, rect))
+                        q.put(("lines", title, new, rect, anchor, time.monotonic()))
                 if debug_on.is_set():
                     q.put(("debug", _packet(full, area, title, reader, lines)))
         except Exception:
