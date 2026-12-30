@@ -448,7 +448,7 @@ class WiringTests(unittest.TestCase):
     def test_late_reply_does_not_replace_cache(self):
         self.main.start_analyze("演示", self.chat["history"])
         job = self.state["job"]
-        job["deadline"] = self.main.time.monotonic() - 0.1  # 刚过展示时间，仍在 30 秒内
+        self.main.results.put((job, "reply", {"candidates":["已展示"], "local":[]}))
         self.main.process_replies()
         visible = self.chat["result"]
         self.main.results.put((job, "reply", {"candidates":["迟到"], "local":[]}))

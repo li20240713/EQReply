@@ -6,7 +6,7 @@ import re
 from . import draft, guard, tone, runtime
 from .persona import build_persona_block, build_draft_user, SAFETY_RULES
 
-BUDGET = 4.5
+BUDGET = 30.0  # 等待模型的总时限，期间只展示模型预览
 LEVELS = ('high', 'medium', 'low')
 NAMES = ('高情商','中情商','低情商')
 RULES = """
@@ -114,7 +114,7 @@ def live(messages, persona, *, deadline, publish, stale, **options):
         return stale()
     if stale() or time.monotonic() >= deadline:
         raise TimeoutError
-    return generate(messages, persona, **options, timeout=30, on_preview=show, cancelled=cancelled)
+    return generate(messages, persona, **options, timeout=BUDGET, on_preview=show, cancelled=cancelled)
 
 
 def generate(messages, persona, *, provider, model, base_url, keep, note, target, memory, timeout, on_preview=None, cancelled=None):

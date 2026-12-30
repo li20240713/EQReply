@@ -42,7 +42,7 @@ class ToneTests(unittest.TestCase):
 
 class DeadlineTests(unittest.TestCase):
     def setUp(self):
-        self.job=dict(title='t', rev=1, msgs=[('her','谢谢')],target=None,keep=20,answers={},deadline=4.5)
+        self.job=dict(title='t', rev=1, msgs=[('her','谢谢')],target=None,keep=20,answers={},running=True,deadline=fast.BUDGET)
         self.ui=Mock()
         self.ui.current_chat.return_value='t'
         self.q=Queue()
@@ -54,8 +54,12 @@ class DeadlineTests(unittest.TestCase):
     def test_preview_timeout(self):
         value=fast.preview(self.job['msgs'],None,'{"high":"别客气呀",',20)
         self.q.put((self.job,'preview',value))
-        main.process_replies()
+        with patch.object(main.time,'monotonic',return_value=12):
+            main.process_replies()
+            self.ui.show.assert_not_called()
         self.ui.preview_reply.assert_called_once_with("别客气呀")
+        with patch.object(main.time,'monotonic',return_value=30.01):
+            main.process_replies()
         self.assertEqual(self.ui.show.call_args.args[0]["local"],[1,2])
 
     def test_old_preview(self):
@@ -63,16 +67,25 @@ class DeadlineTests(unittest.TestCase):
         main.process_replies()
         self.ui.preview_reply.assert_not_called()
 
+    def test_error_fallback(self):
+        self.q.put((self.job,'error','模型响应超时'))
+        main.process_replies()
+        self.assertEqual(self.ui.show.call_args.args[0]["local"],[0,1,2])
+
     def test_late(self):
         with patch.object(main.time,'monotonic',return_value=4.49):
             main.process_replies()
             self.ui.show.assert_not_called()
-        with patch.object(main.time,'monotonic',return_value=4.51):
+        for seconds in [4.51,10,20,29.9]:
+            with patch.object(main.time,'monotonic',return_value=seconds):
+                main.process_replies()
+                self.ui.show.assert_not_called()
+        result=fast.finish(self.job['msgs'],None,'["不用谢","没事","嗯"]')
+        self.q.put((self.job,'reply',result))
+        with patch.object(main.time,'monotonic',return_value=29.99):
             main.process_replies()
-            self.ui.show.assert_called_once()
-        self.q.put((self.job,'reply',fast.finish(self.job['msgs'],None,'["不用谢","没事","嗯"]')))
-        main.process_replies()
-        self.ui.offer_late.assert_called_once()
+        self.ui.offer_late.assert_not_called()
+        self.ui.show.assert_called_once_with(result)
         self.ui.show.assert_called_once()
 
     def test_superseded(self):
@@ -88,6 +101,7 @@ class DeadlineTests(unittest.TestCase):
         self.ui.show.assert_not_called()
 
     def test_jev_independent(self):
+        self.job['deadline']=float('inf')
         self.q.put((self.job,'reply',fast.finish(self.job['msgs'],None,'["不用谢","没事","嗯"]')))
         main.process_replies()
         self.ui.show.assert_called_once()

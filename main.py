@@ -524,7 +524,7 @@ def process_replies():
     if job and (state["backfill"] or chat_of(job["title"])["rev"] != job["rev"]):
         state["job"] = job = None
         ov.set_busy(False)
-    if (job and job.get("running") and time.monotonic() >= job["deadline"] + 30 - fast.BUDGET):
+    if (job and job.get("running") and time.monotonic() >= job["deadline"]):
         job["running"] = False
         job["expired"] = True
         job["error"] = "模型响应超时"
@@ -572,11 +572,11 @@ def process_replies():
                 ov.offer_late(value)
         else:
             ov.set_busy(False)
-    if job and not job.get("shown") and (job.get("error") or time.monotonic() >= job["deadline"]):
+    if job and not job.get("shown") and job.get("error"):
         title = job["title"]
         value = job.get("preview") or fast.finish(job["msgs"], job["target"], keep=job["keep"])
         value["answers"] = job["answers"]
-        value["reason"] = job.get("error","模型仍在生成")
+        value["reason"] = job["error"]
         job["shown"] = value
         chat_of(title)["result"] = None if job.get("profile") else value
         if title == ov.current_chat():
