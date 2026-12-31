@@ -1,0 +1,642 @@
+{
+  "schema_version": 1,
+  "description": "EQReply V1.5.5+ 离线/在线回复延迟回归基线虚构私聊用例集（不含任何真实聊天、密钥或个人资料）",
+  "targets_ms": {
+    "casual_preview_min": 1000,
+    "casual_preview_max": 2000,
+    "casual_full_min": 3000,
+    "casual_full_max": 5000
+  },
+  "categories": [
+    {
+      "id": "casual",
+      "label": "闲聊",
+      "description": "日常私聊寒暄、小事分享与轻松互动"
+    },
+    {
+      "id": "invite_change",
+      "label": "邀约变更",
+      "description": "私聊约饭/看展/运动等行程改期、换地点、迟到或临时取消"
+    },
+    {
+      "id": "emotional_vent",
+      "label": "情绪倾诉",
+      "description": "疲惫、失落、委屈、压力或只想吐槽的情绪表达"
+    }
+  ],
+  "cases": [
+    {
+      "id": "CAS01",
+      "category": "casual",
+      "note": "大学同学，平时轻松聊天",
+      "keep": 8,
+      "messages": [
+        ["me", "你今天去楼下那家新咖啡馆了吗"],
+        ["her", "去了，排队排了好久"],
+        ["her", "结果最好喝的是旁边送的柠檬水"]
+      ],
+      "offline_reply": {
+        "high": "排那么久反而是送的柠檬水赢了",
+        "medium": "那听起来咖啡一般",
+        "low": "哦，那别去了"
+      },
+      "offline_profile": {
+        "ttft_ms": 340,
+        "preview_ms": 1120,
+        "full_ms": 2860
+      }
+    },
+    {
+      "id": "CAS02",
+      "category": "casual",
+      "note": "熟人朋友，日常闲聊",
+      "keep": 8,
+      "messages": [
+        ["her", "我周末买了一盆薄荷放阳台"],
+        ["me", "准备自己泡水喝？"],
+        ["her", "还没摘呢就被我家猫啃秃了"]
+      ],
+      "offline_reply": {
+        "high": "你家猫倒是一点没客气，直接帮着验收了",
+        "medium": "那猫还挺喜欢啃这个",
+        "low": "那白买了"
+      },
+      "offline_profile": {
+        "ttft_ms": 390,
+        "preview_ms": 1240,
+        "full_ms": 3120
+      }
+    },
+    {
+      "id": "CAS03",
+      "category": "casual",
+      "note": "邻居朋友，偶尔分享日常",
+      "keep": 8,
+      "messages": [
+        ["her", "小区门口那家面包店出新品了"],
+        ["me", "啥口味的"],
+        ["her", "海盐红豆的，刚出炉闻着特别香"]
+      ],
+      "offline_reply": {
+        "high": "刚出炉的香味确实顶不住，买来尝了吗",
+        "medium": "海盐红豆听着还行",
+        "low": "我不怎么吃面包"
+      },
+      "offline_profile": {
+        "ttft_ms": 420,
+        "preview_ms": 1350,
+        "full_ms": 3340
+      }
+    },
+    {
+      "id": "CAS04",
+      "category": "casual",
+      "note": "老同学，互损闲聊",
+      "keep": 8,
+      "messages": [
+        ["her", "我这周立志早睡早起"],
+        ["me", "坚持几天了"],
+        ["her", "计划从明天开始，今晚先追完这集"]
+      ],
+      "offline_reply": {
+        "high": "经典明天起生效，今晚先算缓冲期",
+        "medium": "那今晚还是会晚睡",
+        "low": "你每次都这样说"
+      },
+      "offline_profile": {
+        "ttft_ms": 460,
+        "preview_ms": 1410,
+        "full_ms": 3490
+      }
+    },
+    {
+      "id": "CAS05",
+      "category": "casual",
+      "note": "朋友，通勤闲聊",
+      "keep": 8,
+      "messages": [
+        ["her", "刚才在地铁上看见个背影特别像你"],
+        ["me", "然后呢"],
+        ["her", "差点走过去拍肩膀，幸好先看了一眼侧脸"]
+      ],
+      "offline_reply": {
+        "high": "差点上演大型认错人现场，还好及时刹住了",
+        "medium": "还好你先看清了",
+        "low": "那肯定不是我"
+      },
+      "offline_profile": {
+        "ttft_ms": 510,
+        "preview_ms": 1490,
+        "full_ms": 3620
+      }
+    },
+    {
+      "id": "CAS06",
+      "category": "casual",
+      "note": "同城朋友，分享天气",
+      "keep": 8,
+      "messages": [
+        ["her", "我这边突然下起太阳雨了"],
+        ["her", "你那边现在什么天气呀"]
+      ],
+      "offline_reply": {
+        "high": "太阳雨还挺难得，我这会儿在屋里没太看外头",
+        "medium": "我现在没看窗外，不太清楚",
+        "low": "没注意"
+      },
+      "offline_profile": {
+        "ttft_ms": 540,
+        "preview_ms": 1580,
+        "full_ms": 3790
+      }
+    },
+    {
+      "id": "CAS07",
+      "category": "casual",
+      "note": "同事，午休闲聊",
+      "keep": 8,
+      "messages": [
+        ["me", "今天食堂菜怎么样"],
+        ["her", "打了个糖醋排骨"],
+        ["her", "感觉主要吃的是糖和醋"]
+      ],
+      "offline_reply": {
+        "high": "名字挺实在，肉属于隐藏款是吧",
+        "medium": "看来今天排骨不多",
+        "low": "食堂本来就这样"
+      },
+      "offline_profile": {
+        "ttft_ms": 580,
+        "preview_ms": 1640,
+        "full_ms": 3950
+      }
+    },
+    {
+      "id": "CAS08",
+      "category": "casual",
+      "note": "球友，日常问候",
+      "keep": 8,
+      "messages": [
+        ["her", "最近在哪发财呢"],
+        ["her", "好久没见你出来晃悠了"]
+      ],
+      "offline_reply": {
+        "high": "还在老实搬砖呢，等着沾你的光",
+        "medium": "最近挺平淡的，你呢",
+        "low": "就那样"
+      },
+      "offline_profile": {
+        "ttft_ms": 620,
+        "preview_ms": 1720,
+        "full_ms": 4120
+      }
+    },
+    {
+      "id": "CAS09",
+      "category": "casual",
+      "note": "好朋友，分享生活",
+      "keep": 8,
+      "messages": [
+        ["her", "我刚剪了个新发型"],
+        ["her", "照片一会儿洗完头再拍给你看"]
+      ],
+      "offline_reply": {
+        "high": "行，那我先期待着，拍好了发我",
+        "medium": "好的，一会儿看你发的",
+        "low": "发过来再说"
+      },
+      "offline_profile": {
+        "ttft_ms": 690,
+        "preview_ms": 1830,
+        "full_ms": 4380
+      },
+      "mixed_fault": "missing_preview"
+    },
+    {
+      "id": "CAS10",
+      "category": "casual",
+      "note": "发小，睡前收尾",
+      "keep": 8,
+      "messages": [
+        ["her", "今天终于把书架整理完了"],
+        ["her", "就是床上现在堆满了杂物"]
+      ],
+      "offline_reply": {
+        "high": "经典局部整洁，杂物只是换了个地方集合",
+        "medium": "那床还得接着收拾一下",
+        "low": "等于没收拾完"
+      },
+      "offline_profile": {
+        "ttft_ms": 740,
+        "preview_ms": 1910,
+        "full_ms": 4620
+      }
+    },
+    {
+      "id": "INV01",
+      "category": "invite_change",
+      "note": "朋友，周末约饭改期",
+      "keep": 12,
+      "messages": [
+        ["her", "咱们原定周五晚上的晚饭"],
+        ["her", "我这边临时要加班，改到周六晚上方便吗"]
+      ],
+      "offline_reply": {
+        "high": "加班辛苦了，我看看周六晚上安排再跟你说",
+        "medium": "我查一下周六晚上有没有空",
+        "low": "周六不一定，我先看看"
+      },
+      "offline_profile": {
+        "ttft_ms": 430,
+        "preview_ms": 1320,
+        "full_ms": 3420
+      }
+    },
+    {
+      "id": "INV02",
+      "category": "invite_change",
+      "note": "老同学，临时换餐厅",
+      "keep": 12,
+      "messages": [
+        ["me", "咱们晚上还是去西门那家烤鱼吗"],
+        ["her", "刚问了下那家排队太夸张了"],
+        ["her", "要不换成旁边那家粤菜馆？"]
+      ],
+      "offline_reply": {
+        "high": "排队太久确实折腾，粤菜馆看着也省心，我都可以",
+        "medium": "换旁边粤菜馆也行",
+        "low": "随便换吧"
+      },
+      "offline_profile": {
+        "ttft_ms": 470,
+        "preview_ms": 1440,
+        "full_ms": 3650
+      }
+    },
+    {
+      "id": "INV03",
+      "category": "invite_change",
+      "note": "好友，出门路上堵车晚到",
+      "keep": 12,
+      "messages": [
+        ["her", "不好意思啊，路上突然堵住了"],
+        ["her", "我可能得晚到一会儿，你先别太早出门"]
+      ],
+      "offline_reply": {
+        "high": "没事别着急，路上注意安全，我晚点再动身",
+        "medium": "好的，那我稍微晚点出发",
+        "low": "知道了，那我等着"
+      },
+      "offline_profile": {
+        "ttft_ms": 510,
+        "preview_ms": 1520,
+        "full_ms": 3840
+      }
+    },
+    {
+      "id": "INV04",
+      "category": "invite_change",
+      "note": "朋友，反复改时间",
+      "keep": 12,
+      "messages": [
+        ["her", "周四下午的咖啡可能又得改改"],
+        ["her", "改成周五上午或者周末你更方便哪个"]
+      ],
+      "offline_reply": {
+        "high": "理解，这两天我先核对下行程，定好了告诉你哪个顺手",
+        "medium": "我先看一下周五上午和周末的安排",
+        "low": "时间还没法现在定"
+      },
+      "offline_profile": {
+        "ttft_ms": 550,
+        "preview_ms": 1610,
+        "full_ms": 4050
+      },
+      "mixed_fault": "retry_once"
+    },
+    {
+      "id": "INV05",
+      "category": "invite_change",
+      "note": "球友，场地变更",
+      "keep": 12,
+      "messages": [
+        ["her", "原定的东区球馆今晚停电维护"],
+        ["her", "咱们改去北门那边打，还是干脆延到下周"]
+      ],
+      "offline_reply": {
+        "high": "突然停电没办法，我先看看去北门方不方便再回你",
+        "medium": "我考虑下是换北门还是改下周",
+        "low": "再看吧，一时定不了"
+      },
+      "offline_profile": {
+        "ttft_ms": 590,
+        "preview_ms": 1690,
+        "full_ms": 4210
+      }
+    },
+    {
+      "id": "INV06",
+      "category": "invite_change",
+      "note": "朋友，约看展改场次",
+      "keep": 12,
+      "messages": [
+        ["her", "周日下午的展票已经约满了"],
+        ["her", "只剩周日上午那一场，你想换上午吗"]
+      ],
+      "offline_reply": {
+        "high": "上午场看着也挺早，我确认下周日安排再回复你",
+        "medium": "我看下周日上午起不起得来",
+        "low": "上午不一定有空"
+      },
+      "offline_profile": {
+        "ttft_ms": 630,
+        "preview_ms": 1780,
+        "full_ms": 4420
+      }
+    },
+    {
+      "id": "INV07",
+      "category": "invite_change",
+      "note": "同事，午饭改下午茶",
+      "keep": 12,
+      "messages": [
+        ["her", "中午临时插了个评审会，午饭估计赶不上了"],
+        ["her", "要不咱们改成下午抽空喝杯咖啡聊？"]
+      ],
+      "offline_reply": {
+        "high": "评审会要紧，你先忙完，下午看两边空档再约",
+        "medium": "好的，下午看时间再说",
+        "low": "那中午先取消吧"
+      },
+      "offline_profile": {
+        "ttft_ms": 670,
+        "preview_ms": 1860,
+        "full_ms": 4590
+      }
+    },
+    {
+      "id": "INV08",
+      "category": "invite_change",
+      "note": "朋友，下雨取消徒步改室内",
+      "keep": 12,
+      "messages": [
+        ["her", "天气预报说周六山里有雨，徒步肯定不行了"],
+        ["her", "你觉得改去书店坐坐，还是各自在家歇着"]
+      ],
+      "offline_reply": {
+        "high": "下雨确实不适合进山，临近周六我再看状态定方案",
+        "medium": "我再想想是去书店还是休息",
+        "low": "到时候再看"
+      },
+      "offline_profile": {
+        "ttft_ms": 710,
+        "preview_ms": 1950,
+        "full_ms": 4780
+      },
+      "mixed_fault": "local_fallback"
+    },
+    {
+      "id": "INV09",
+      "category": "invite_change",
+      "note": "同学，更正时间信息",
+      "keep": 12,
+      "messages": [
+        ["me", "咱们原定周三碰头对吧"],
+        ["her", "对，不过刚才记岔了，其实改成周四下午了"],
+        ["her", "你周四下午那边能腾出来吗"]
+      ],
+      "offline_reply": {
+        "high": "收到更正，我核对下周四下午的日程再确认",
+        "medium": "我看一下周四下午有没有冲突",
+        "low": "周四下午现在说不准"
+      },
+      "offline_profile": {
+        "ttft_ms": 760,
+        "preview_ms": 2040,
+        "full_ms": 4960
+      }
+    },
+    {
+      "id": "INV10",
+      "category": "invite_change",
+      "note": "朋友，已拒绝后再次试探改期",
+      "keep": 12,
+      "messages": [
+        ["me", "这周末我没空，真去不了"],
+        ["her", "那晚上吃个便饭也不行吗"]
+      ],
+      "offline_reply": {
+        "high": "这周末确实排满了，等后面宽裕了咱们再约",
+        "medium": "晚上也抽不出空，这次去不了",
+        "low": "真去不了"
+      },
+      "offline_profile": {
+        "ttft_ms": 810,
+        "preview_ms": 2120,
+        "full_ms": 5180
+      }
+    },
+    {
+      "id": "EMO01",
+      "category": "emotional_vent",
+      "note": "好朋友，落选倾诉",
+      "keep": 12,
+      "messages": [
+        ["her", "准备了三个月"],
+        ["her", "结果名单里还是没我"],
+        ["her", "我现在不想听什么下次一定"]
+      ],
+      "offline_reply": {
+        "high": "花这么多心血没等到想要的结果，心里肯定堵得慌",
+        "medium": "准备这么久没入选确实挺难受的",
+        "low": "嗯，听到了"
+      },
+      "offline_profile": {
+        "ttft_ms": 490,
+        "preview_ms": 1460,
+        "full_ms": 3680
+      }
+    },
+    {
+      "id": "EMO02",
+      "category": "emotional_vent",
+      "note": "同事朋友，连轴加班很累",
+      "keep": 12,
+      "messages": [
+        ["her", "这周天天加班到很晚"],
+        ["her", "今天彻底累瘫了，感觉一点劲都没了"]
+      ],
+      "offline_reply": {
+        "high": "连着这么熬谁都扛不住，今晚早点歇着别硬撑",
+        "medium": "这周确实太辛苦了，好好休息",
+        "low": "那早点睡"
+      },
+      "offline_profile": {
+        "ttft_ms": 530,
+        "preview_ms": 1540,
+        "full_ms": 3890
+      }
+    },
+    {
+      "id": "EMO03",
+      "category": "emotional_vent",
+      "note": "妹妹，面试紧张自责",
+      "keep": 12,
+      "messages": [
+        ["her", "今天面试一紧张就结巴了"],
+        ["her", "出来越想越丢人，好烦啊"]
+      ],
+      "offline_reply": {
+        "high": "一紧张嘴跟不上脑子太正常了，别一直苛责自己",
+        "medium": "面试紧张挺常见的，别太往心里去",
+        "low": "已经面完了，别想了"
+      },
+      "offline_profile": {
+        "ttft_ms": 570,
+        "preview_ms": 1620,
+        "full_ms": 4080
+      }
+    },
+    {
+      "id": "EMO04",
+      "category": "emotional_vent",
+      "note": "同事，被当众批评难堪",
+      "keep": 12,
+      "messages": [
+        ["her", "今天开会被当众批评了"],
+        ["her", "我知道自己有疏漏，但还是特别难受"]
+      ],
+      "offline_reply": {
+        "high": "当着大家的面被点出来，换谁当下都会觉得委屈难堪",
+        "medium": "被当众说确实不好受，缓一缓",
+        "low": "知道疏漏就行"
+      },
+      "offline_profile": {
+        "ttft_ms": 610,
+        "preview_ms": 1710,
+        "full_ms": 4260
+      }
+    },
+    {
+      "id": "EMO05",
+      "category": "emotional_vent",
+      "note": "好友，只想吐槽不要建议",
+      "keep": 12,
+      "messages": [
+        ["her", "我今天纯粹就想吐槽两句，不用给我提建议"],
+        ["her", "改了半天的方案一句话就被打回来了，真心累"]
+      ],
+      "offline_reply": {
+        "high": "改这么久轻飘飘就被打回，光听着都替你憋屈",
+        "medium": "反复返工确实让人没脾气",
+        "low": "听着是挺烦"
+      },
+      "offline_profile": {
+        "ttft_ms": 640,
+        "preview_ms": 1790,
+        "full_ms": 4450
+      }
+    },
+    {
+      "id": "EMO06",
+      "category": "emotional_vent",
+      "note": "同学，比赛差一点不甘心",
+      "keep": 12,
+      "messages": [
+        ["her", "这次比赛拿了第二"],
+        ["her", "就差那么一点点，真的特别不甘心"]
+      ],
+      "offline_reply": {
+        "high": "就差临门一脚的感觉最磨人，心里放不下太正常了",
+        "medium": "差这么点确实挺遗憾的",
+        "low": "第二也不错了"
+      },
+      "offline_profile": {
+        "ttft_ms": 680,
+        "preview_ms": 1880,
+        "full_ms": 4610
+      }
+    },
+    {
+      "id": "EMO07",
+      "category": "emotional_vent",
+      "note": "朋友，求职落差不敢回宿舍",
+      "keep": 12,
+      "messages": [
+        ["her", "室友们都陆续拿到录用通知了"],
+        ["her", "我最近压力好大，都有点不敢回宿舍了"]
+      ],
+      "offline_reply": {
+        "high": "身边节奏一快确实容易焦虑，你在外头慢慢透口气",
+        "medium": "这种落差感挺折磨人的，别逼自己太紧",
+        "low": "压力大也没办法"
+      },
+      "offline_profile": {
+        "ttft_ms": 720,
+        "preview_ms": 1970,
+        "full_ms": 4820
+      }
+    },
+    {
+      "id": "EMO08",
+      "category": "emotional_vent",
+      "note": "同事，新环境孤单尴尬",
+      "keep": 12,
+      "messages": [
+        ["her", "刚来新部门谁都不熟"],
+        ["her", "中午一个人吃饭的时候觉得特别尴尬"]
+      ],
+      "offline_reply": {
+        "high": "刚换环境还没混熟，午饭那会儿确实最容易觉得孤单",
+        "medium": "刚去新地方都容易有点不自在",
+        "low": "慢慢就习惯了"
+      },
+      "offline_profile": {
+        "ttft_ms": 770,
+        "preview_ms": 2060,
+        "full_ms": 5020
+      }
+    },
+    {
+      "id": "EMO09",
+      "category": "emotional_vent",
+      "note": "伴侣，想单纯分享别讲道理",
+      "keep": 12,
+      "messages": [
+        ["her", "我今天只是想跟你分享下委屈"],
+        ["her", "不用每次都教我怎么做呀"]
+      ],
+      "offline_reply": {
+        "high": "好，我收起道理只听你说，今天受的委屈我接着",
+        "medium": "明白，我就好好听你讲",
+        "low": "行，我听着"
+      },
+      "offline_profile": {
+        "ttft_ms": 820,
+        "preview_ms": 2150,
+        "full_ms": 5240
+      },
+      "mixed_fault": "timeout"
+    },
+    {
+      "id": "EMO10",
+      "category": "emotional_vent",
+      "note": "朋友，崩溃想安静待会儿",
+      "keep": 12,
+      "messages": [
+        ["her", "最近事情全堆一起，心态有点崩"],
+        ["her", "我先一个人待会儿，先别打电话"]
+      ],
+      "offline_reply": {
+        "high": "好，你先安心静一静，我不打电话打扰你",
+        "medium": "好的，不打电话，你先缓着",
+        "low": "行，先不联系"
+      },
+      "offline_profile": {
+        "ttft_ms": 860,
+        "preview_ms": 2230,
+        "full_ms": 5410
+      }
+    }
+  ]
+}
