@@ -51,6 +51,7 @@ from core.jev_client import ask
 from core import memory as memory_core
 from core.voice import voice_profile
 from core.reply_preferences import Preferences, AutoPreferences, scenario
+from core.reply_samples import ReplySampleStore, normalize_contact_key
 from core import semantic as semantic_core
 from app.i18n import T
 
@@ -328,6 +329,72 @@ def learn_live(title, chat, new, anchor, observed, prior, candidates):
         return AutoPreferences(settings.data_dir()).learn(owner, prior, anchor, new[0], keep, candidates)
     except (OSError, ValueError):
         return None
+
+
+def get_reply_samples():
+    """返回绑定到当前配置的个人回复样本库实例（默认关闭，不提前建目录或写盘）。"""
+    return ReplySampleStore(
+        settings.data_dir(),
+        consent_provider=lambda: (settings.reply_samples_enabled(), settings.reply_samples_paused()),
+    )
+
+
+def collect_live_sample(title, chat, new, anchor, observed, prior):
+    """仅在独立授权开启且未暂停时，从实时新私聊提取「对方消息 → 本人回复」样本。"""
+    if not settings.reply_samples_enabled() or settings.reply_samples_paused():
+        return False
+    if (
+        state.get("backfill")
+        or not anchor
+        or len(new) != 1
+        or observed < runtime.pool.changed_at
+        or not chat["history"]
+        or chat["history"][-1][:2] != ("me", new[0][2])
+    ):
+        return False
+    owner = preference_owner(title)
+    if not owner or title != ov.current_chat():
+        return False
+    try:
+        keep = context_window.choose(prior, owner[2] or None, settings.context())
+        result = get_reply_samples().record_live(
+            owner,
+            prior,
+            anchor,
+            new[0],
+            keep,
+            is_backfill=bool(state.get("backfill")),
+            consent_enabled=True,
+            paused=False,
+        )
+        return bool(result.recorded)
+    except (OSError, ValueError):
+        return None
+
+
+def open_reply_samples():
+    from app.samplewin import ReplySampleDialog
+
+    owner = preference_owner(ov.current_chat())
+    store = ReplySampleStore(
+        settings.data_dir(),
+        enabled=settings.reply_samples_enabled(),
+        paused=settings.reply_samples_paused(),
+    )
+    dialog = ReplySampleDialog(
+        store,
+        ov.win,
+        on_consent_change=lambda enabled, paused: settings.save(
+            reply_samples_enabled_on=enabled,
+            reply_samples_paused_on=paused,
+        ),
+        initial_app=owner[0] if owner else "",
+        initial_contact_key=normalize_contact_key(owner[0], owner[1]) if owner else "",
+    )
+    try:
+        dialog.exec()
+    finally:
+        dialog.deleteLater()
 
 
 def open_preferences():
@@ -1090,8 +1157,10 @@ def drain():
             ov.set_busy(False)
             continue
         learned = False
+        sampled = False
         if anchor and not old_batch_changed:
             learned = learn_live(title, chat, new, anchor, observed, prior, candidates)
+            sampled = collect_live_sample(title, chat, new, anchor, observed, prior)
         if new[-1][0] == "her":  # 只有对方最新说话才值得分析
             msgs = list(chat["history"])
             start_analyze(title, msgs, capture=msg[6:8] or None)
@@ -1100,6 +1169,8 @@ def drain():
             ov.set_busy(False)
             if learned is None:
                 ov.set_status("自动学习未保存，请检查本地偏好文件", "warning")
+            elif sampled is None:
+                ov.set_status("个人回复样本未保存，请检查本地样本库文件", "warning")
             else:
                 ov.set_status("已学习本次回复风格" if learned else "你已回复，等待对方的新消息")
 
