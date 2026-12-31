@@ -45,6 +45,39 @@
 
 输出首段文字、可用预览和完整请求的毫秒数，以及有效回复数。null 表示没有观测到对应阶段。首次连接开销、排队和网络抖动都会影响结果，单次样本不能用于推算 P95。
 
+## 离线检索对比
+
+在项目根目录运行。默认只测关键词，无需模型。评测使用临时存档，不读用户配置或历史聊天，不下载模型，不调用在线接口。
+
+```powershell
+python -X utf8 -m benchmark.retrieval
+python -X utf8 -m unittest benchmark.test_retrieval
+```
+
+### 复测本地模型
+
+在准备阶段安装可选的 `numpy`、`onnxruntime`、`tokenizers` 和 `psutil`。下列两个版本各取 `tokenizer.json` 和 `onnx/model_int8.onnx`，保留目录结构，放在仓库外。示例用两个相邻目录。
+
+- [Xenova/bge-m3](https://huggingface.co/Xenova/bge-m3/tree/4de13258303883538bd53b696b452bf8099f0858) 放入 `../bge-m3`。
+- [onnx-community/bge-reranker-v2-m3-ONNX](https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/tree/6f5ff65298512715a1e669753bc754d2bc8f367b) 放入 `../reranker`。
+
+准备好后可断网运行，每条命令使用独立进程。模型推理使用 ONNX Runtime CPU，每个会话的算子内线程数为 2，不使用 GPU。
+
+```powershell
+python -X utf8 -m benchmark.retrieval --embed-dir ../bge-m3
+python -X utf8 -m benchmark.retrieval --embed-dir ../bge-m3 --rerank-dir ../reranker
+```
+
+先检查输出的 `mode` 和 `fallback`。嵌入文件缺失时只跑关键词，重排文件缺失时只跑混合检索。依赖未安装或模型无法加载时直接报错。回退只发生在本评测工具中。
+
+### 怎样读结果
+
+- `retrieval_cases.txt` 每行按 `|` 分为目标消息、相关干扰消息（用 `/` 分开）、原词提问和改写提问。先存 20 条目标，再存 60 条干扰，奇数行每题 5 条干扰，偶数行每题 1 条。40 次查询各有一个正确消息 ID，问题和答案标注不写入存档。
+- 默认检查应用返回的 4 条中能否找到目标。`hits / queries` 是 Recall@4，`missed_ids` 分两组列出漏掉的题号。应用按时间返回选中的消息，想看首选命中率请给三条命令分别加 `--top-k 1` 重跑。
+- 关键词调用 `MemoryStore.retrieve`。混合检索通过 `embed_fn` 传入 BGE-M3 的 CLS 向量，沿用 `hybrid_retrieve` 的余弦相似度、阈值和权重。重排对最多 12 条混合候选逐对打分再取前 K。`pool.hits` 表示有多少题的候选里包含目标，`pool.over_k` 表示多少题有超过 K 条候选。目标没进候选时，重排无法找回。
+- `load_ms` 计模型加载。`cold_ms` 从加载开始到首条独立预热查询结束，含首次消息向量构建，不含解释器启动和虚构存档准备。`p95_ms` 取随后 40 个不同问题从检索到返回的耗时排序第 38 项。消息向量可复用，查询向量没有预热。`rss_mib` 是进程跑完查询时的常驻内存，未安装 `psutil` 时为 `null`。
+- 结果只反映这组短消息的检索表现。未测试起草质量、真实微信延迟或长期索引维护。
+
 ## 离线检查
 
     python -X utf8 -m tools.regression
