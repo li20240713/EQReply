@@ -23,7 +23,8 @@ class PreferenceDialog(QDialog):
             "QDialog {background:#f3f6f4;} QLabel {color:#23382c;}"
             "QLineEdit, QPlainTextEdit, QComboBox, QPushButton {background:white; padding:6px;"
             "border:1px solid #d3ded7; border-radius:6px;}"
-            "QPushButton#confirm:enabled {background:#087a45;color:white;}"
+            "QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QPushButton:focus {border:1.5px solid #07c160; outline:none;}"
+            "QPushButton#confirm:enabled {background:#087a45;color:white;border-color:#087a45;}"
             "QPushButton:disabled {color:#8a9891;}"
         )
         root = QVBoxLayout(self)

@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from app import settings
 
 
-_STATES = ("ready", "waiting", "loading", "error", "setup", "settings", "paused", "debug")
+_STATES = ("ready", "waiting", "loading", "streaming", "longtext", "error", "setup", "settings", "paused", "debug")
+_TABS = ("effect", "contacts", "memory", "models", "system")
 
 # 演示用的人设卡 + 对象备注（只存在内存，不写 config.json）；设置页打开就能看到它们。
 _DEMO_PERSONA = """## 我是谁
@@ -127,6 +128,10 @@ def main() -> int:
         description="用合成聊天预览 Qt UI；绝不采集、联网或填入真实微信。"
     )
     parser.add_argument("--state", choices=_STATES, default="ready", help="预览界面状态")
+    parser.add_argument("--tab", choices=_TABS, default="", help="打开管理中心时直接定位到指定标签页")
+    parser.add_argument("--lang", choices=("zh", "ko"), default="zh", help="界面语言")
+    parser.add_argument("--width", type=int, default=0, help="自定义窗口宽度（像素，例如 320 窄窗口）")
+    parser.add_argument("--height", type=int, default=0, help="自定义窗口高度（像素）")
     parser.add_argument("--screenshot", metavar="PATH", help="将演示界面保存为 PNG 后退出（合成数据，不含微信内容）")
     args = parser.parse_args()
     target = Path(args.screenshot).expanduser() if args.screenshot else None
@@ -134,7 +139,7 @@ def main() -> int:
     # 演示里：判断走 OpenRouter，起草走 DeepSeek 官网；全程就两把 key，都当「已配置」
     configured = "" if args.state == "setup" else "demo-key"
     demo_settings = {"persona": _DEMO_PERSONA, "context_note": _DEMO_CONTEXT_NOTE,
-                     "context": 20, "lang": "zh",
+                     "context": 20, "lang": args.lang,
                      "jev_key": configured, "llm_key": configured,
                      "jev_provider": "openrouter", "jev_model": "typesafe/jev-1.13",
                      "draft_provider": "deepseek", "draft_model": "deepseek-flash",
@@ -212,7 +217,10 @@ def main() -> int:
         save=save_demo_settings,
     ):
         from PySide6.QtCore import QTimer
+        from app import i18n
         from app.overlay import Overlay
+
+        i18n.reload(args.lang)
 
         def simulate_fill(text):
             # 等 Overlay 自身的点击反馈结束后，再显示明确的演示提示。
@@ -235,16 +243,31 @@ def main() -> int:
             shot = dbg
         elif args.state == "setup":
             ov.set_status("演示模式：请填写示例密钥，设置仅保存在本次预览内。", kind="warning")
-            ov.open_settings()
+            ov.open_settings("models")
         elif args.state == "waiting":
             ov.set_status("演示模式：等待对方的新消息；当前未连接微信。")
         else:
             for chat, who, text, name, timestamp in _MESSAGES:
                 ov.log_message(who, text, name, timestamp=timestamp, chat=chat)
             ov.set_chat(_CHAT)
-            ov.show(_RESULT)
-            if os.environ.get("EQ_NARROW"):
-                ov.win.resize(320, 730)
+            if args.state == "longtext":
+                long_result = dict(_RESULT, candidates=[
+                    "行啊，周五晚上六点老地方烤鱼店集合，我下班直接坐二号线过去，顺路把上次说好的徒步路线图和链接 https://example.com/weekend-hiking-route/2026-autumn-trail-plan?ref=wechat_demo 发群里，大家看看要不要加一个补给点。",
+                    "没问题！六点见，我已经提前看好了店里的招牌香辣清江鱼和冰粉，如果路上堵车晚到十分钟的话你先点单就行，我到了直接开吃。",
+                    "你怎么每次都临时改时间啊，上次说好五点半现在又改六点，能不能提前定死一个准点。",
+                ])
+                ov.log_message("her", "周五晚上六点烤鱼店见怎么样？顺便把路线链接 https://example.com/very-long-trail-planner-url-without-spaces-2026 发一下确认下集合口", "", "18:45", _CHAT)
+                ov.show(long_result)
+            elif args.state == "streaming":
+                ov.show(_RESULT)
+                ov.set_busy(True)
+                ov.preview_reply("行啊，六点老地方见，我下班直接过去，顺便先占个靠窗的位子。")
+            else:
+                ov.show(_RESULT)
+            if os.environ.get("EQ_NARROW") or args.width or args.height:
+                w = args.width or (320 if os.environ.get("EQ_NARROW") else ov.win.width())
+                h = args.height or (730 if os.environ.get("EQ_NARROW") else ov.win.height())
+                ov.win.resize(w, h)
             if args.state == "loading":
                 ov.set_busy(True)
                 ov.set_status("演示模式：正在为最新消息生成建议…", kind="busy")
@@ -252,7 +275,7 @@ def main() -> int:
                 ov.set_busy(True)
                 ov.set_status("演示模式：分析失败，请检查网络和密钥，等待下一条消息后重试。", kind="error")
             elif args.state == "settings":
-                ov.open_settings()
+                ov.open_settings(args.tab or None)
             elif args.state == "paused":
                 ov.set_capture(False)
 
