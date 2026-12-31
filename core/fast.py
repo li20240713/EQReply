@@ -4,6 +4,7 @@ import time
 import json
 import re
 from . import draft, guard, tone, runtime, timing
+from .contact_profiles import confirmed_payload
 from .persona import build_persona_block, build_draft_user, SAFETY_RULES
 
 BUDGET = 30.0  # 等待模型的总时限，期间只展示模型预览
@@ -122,7 +123,7 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
     focused = guard.focus(messages,target)
     if target and not focused:
         raise ValueError("找不到回复对象的发言")
-    contact = (memory or {}).get("contact")
+    contact = confirmed_payload((memory or {}).get("contact"))
     if target:
         # 群摘要与召回可能包含其他人的后续话题。
         memory = {"voice": memory.get("voice")} if memory else None

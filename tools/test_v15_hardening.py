@@ -48,6 +48,7 @@ class Widget:
         self.value = text if isinstance(text, str) else ""
         self.items, self.index = [], -1
         self.enabled, self.blocked = True, False
+        self.timeout, self.finished = Signal(), Signal()
         self.textChanged, self.clicked, self.currentIndexChanged = Signal(), Signal(), Signal()
 
     def __getattr__(self, name):

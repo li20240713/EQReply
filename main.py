@@ -113,6 +113,13 @@ def discard_profile_reply():
         ov.invalidate_replies()
 
 
+def _profile_messages(active):
+    # OCR 标题不是联系人 ID。仅用当前私聊这一轮采集，不从同名历史或补录取样。
+    if not active or active.title != state.get("chat") or state.get("backfill"):
+        return []
+    return list(state.get("profile_live", ()))
+
+
 def open_profiles():
     from app.contactwin import ContactDialog
 
@@ -120,7 +127,11 @@ def open_profiles():
     epoch = state.get("contact_epoch", 0)
     profiles = Profiles(settings.data_dir())
     try:
-        dialog = ContactDialog(profiles, active, ov.win)
+        dialog = ContactDialog(
+            profiles, active, ov.win,
+            messages=_profile_messages(active),
+            epoch_fn=lambda: state.get("contact_epoch", 0),
+        )
         try:
             dialog.exec()
         finally:
@@ -751,6 +762,7 @@ def delete_archive(title, count):
         ov.set_busy(False)
     state.get("backfill_titles", set()).discard(title)
     if title == state.get("chat"):
+        state["profile_live"] = deque(maxlen=HISTORY_MAX)
         state["contact_epoch"] = state.get("contact_epoch", 0) + 1
         pause_preferences()
     chats.pop(title, None)
@@ -767,6 +779,7 @@ def clear_archive():
             semantic_core.clear_cache(store)
             return store.clear()
     finally:
+        state["profile_live"] = deque(maxlen=HISTORY_MAX)
         # 部分文件已删除时也要作废旧任务和界面快照，错误交给设置页提示。
         state["contact_epoch"] = state.get("contact_epoch", 0) + 1
         state["job"] = None
@@ -869,7 +882,8 @@ def drain():
             or is_group(chat_of(msg[1]))
             or (kind != "chat" and any(w == "her" and n for w, n, *_ in msg[2])))
         if kind == "nonchat" or blocked:
-            state.update(chat="", area=None, job=None)
+            state.update(chat="", area=None, job=None, profile_live=(),
+                         contact_epoch=state.get("contact_epoch", 0) + 1)
             pause_preferences()
             if state.get("backfill"):
                 stop_backfill()
@@ -884,6 +898,7 @@ def drain():
             ov.invalidate_replies()
             ov.set_busy(False)
             state["chat"] = msg[1]
+            state["profile_live"] = deque(maxlen=HISTORY_MAX)
             pause_preferences()
             ov.set_chat(msg[1])
             continue
@@ -1049,6 +1064,8 @@ def drain():
         for item in new:
             who, name, text = item[0], item[1], item[2]
             ts = item[3] if len(item) > 3 else None
+            if not old_batch and isinstance(state.get("profile_live"), deque):
+                state["profile_live"].append((who, text, name, None, ts))
             ov.log_message(who, text, name, timestamp=(ts[5:16] if ts else None), chat=title)
         started_review = maybe_proofread(title) if old_batch_changed else False
         if not started_review:
