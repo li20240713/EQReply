@@ -118,7 +118,7 @@ def scope_for_rel_path(rel_path: str) -> str | None:
         norm = normalize_rel_path(rel_path)
     except ArchiveCryptoError:
         return None
-    if norm in ("contact_profiles.json",):
+    if norm in ("contact_profiles.json", "contact_profile_candidates.json",):
         return "contact_profiles"
     if norm in ("reply_preferences.json", "automatic_style.json"):
         return "preferences"
@@ -147,7 +147,7 @@ def discover_protected_files(
 
     found: list[tuple[str, str, Path]] = []
     # 根目录单文件
-    for name in ("contact_profiles.json", "reply_preferences.json", "automatic_style.json"):
+    for name in ("contact_profiles.json", "contact_profile_candidates.json", "reply_preferences.json", "automatic_style.json"):
         p = root / name
         sc = scope_for_rel_path(name)
         if sc in allowed_scopes and p.is_file():

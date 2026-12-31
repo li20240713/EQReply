@@ -80,5 +80,5 @@ jobs:
           body: |
             Windows x64 用户请下载下方的 EQReply ZIP 与 `.sha256` 校验文件，校验完整后解压并运行 `jev-chat-windows.exe`。
             首次启动时如检测到聊天窗口，程序会自动开始采集。请先阅读包内 PRIVACY.md。
-            覆盖升级会自动保留 `config.json` 与 `data/`，并生成历史版本回退快照。详细变更与贡献者见 CHANGELOG.md。
+            请先退出旧版并备份配置和数据。通过更新工具覆盖升级时会保留 `config.json` 与 `data/`，并生成历史版本回退快照。详细变更与贡献者见 CHANGELOG.md。
           generate_release_notes: false

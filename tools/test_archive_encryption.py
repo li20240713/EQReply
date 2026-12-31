@@ -224,6 +224,25 @@ class ArchiveMigrationAndBackupTests(unittest.TestCase):
         for forbidden in (SECRET_LINE, PROFILE_NOTE, SAMPLE_UTTERANCE, BACKUP_PASSPHRASE, WRONG_PASSPHRASE, FAKE_API_KEY):
             self.assertNotIn(forbidden, combined)
 
+    def test_profile_candidates_survive_migration(self):
+        from core.profile_candidates import CandidateStore, extract_candidates_local
+        root = self.tmp / "data"
+        root.mkdir(exist_ok=True)
+        profiles = Profiles(root)
+        contact = Contact("wechat", "模拟联系人")
+        uid = profiles.save(contact, "测试", {"relationship": "同学"})
+        candidates = CandidateStore(root)
+        ticket = candidates.begin_job(profiles, uid, contact)
+        candidates.commit_job(profiles, ticket, extract_candidates_local([("her", "平时直接叫我阿哲就行", None)]))
+        before = candidates.entries()
+        self.assertTrue(before)
+        migrate_to_encrypted(root, protector=self.machine_a, recovery_secret=generate_recovery_key(), kdf_n=TEST_KDF_N)
+        self.assertTrue(is_encrypted_envelope(candidates.path.read_bytes()))
+        with unlocked_vault(ArchiveVault.unlock(root, protector=self.machine_a)):
+            self.assertEqual(candidates.entries(), before)
+            candidates._write(before)
+            self.assertEqual(candidates.entries(), before)
+
     def test_full_plaintext_to_encrypted_migration_and_transparent_store_io(self):
         data_dir = self.tmp / "data"
         orig_hashes = _populate_fictional_data(data_dir)

@@ -352,10 +352,13 @@ class UpdaterAndRollbackTests(unittest.TestCase):
         # Populate user config & data
         self._seed_user_data()
 
+        personal = self.install_dir / "个人笔记.txt"
+        personal.write_bytes(b"keep")
         # 2) Overwrite upgrade v1.5.6 -> v1.9.0
         res2 = updater.upgrade_installation(
             self.pkg_v2, self.install_dir, expected_sha256=self.sha_v2, target_version="1.9.0"
         )
+        self.assertEqual(personal.read_bytes(), b"keep")
         self.assertEqual(res2["mode"], "overwrite_upgrade")
         self.assertEqual(res2["previous_version"], "1.5.6")
         self.assertEqual(res2["version"], "1.9.0")
@@ -373,6 +376,7 @@ class UpdaterAndRollbackTests(unittest.TestCase):
 
         # 3) Manual rollback v1.9.0 -> v1.5.6
         rb = updater.rollback_installation(self.install_dir)
+        self.assertEqual(personal.read_bytes(), b"keep")
         self.assertEqual(rb["restored_version"], "1.5.6")
         self.assertEqual((self.install_dir / updater.EXECUTABLE_NAME).read_bytes(), b"MZ-FAKE-EQREPLY-1.5.6")
         self.assertTrue((self.install_dir / "LICENSE").is_file())
@@ -549,6 +553,21 @@ class UpdaterAndRollbackTests(unittest.TestCase):
         self.assertTrue((self.install_dir / "LICENSE").is_file())
         self.assertTrue((self.install_dir / "NOTICE").is_file())
         self.assertFalse([p for p in self.install_dir.iterdir() if p.name.startswith(updater.STAGING_PREFIX)])
+
+    def test_partial_rollback_copy_failure_keeps_current_version(self):
+        updater.install_package(self.pkg_v1, self.install_dir, expected_sha256=self.sha_v1)
+        updater.upgrade_installation(self.pkg_v2, self.install_dir, expected_sha256=self.sha_v2)
+        def interrupted(src, dst):
+            dst.mkdir()
+            (dst / "partial.tmp").write_bytes(b"partial")
+            raise OSError("simulated interruption")
+        with patch.object(updater.shutil, "copytree", side_effect=interrupted):
+            with self.assertRaises(updater.UpgradeRollbackError):
+                updater.rollback_installation(self.install_dir)
+        self.assertEqual((self.install_dir / updater.EXECUTABLE_NAME).read_bytes(), b"MZ-FAKE-EQREPLY-1.9.0")
+        self.assertFalse((self.install_dir / "_internal" / "partial.tmp").exists())
+        updater.rollback_installation(self.install_dir)
+        self.assertEqual((self.install_dir / updater.EXECUTABLE_NAME).read_bytes(), b"MZ-FAKE-EQREPLY-1.5.6")
 
     def test_corrupted_rollback_snapshot_is_rejected_without_damaging_current_install(self):
         updater.install_package(self.pkg_v1, self.install_dir, expected_sha256=self.sha_v1, version="1.5.6")

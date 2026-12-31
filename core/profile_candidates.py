@@ -15,7 +15,7 @@ import re
 import uuid
 
 from .contact_profiles import Contact, FIELDS, Profiles, _clean
-from .local_store import serialized, write_json
+from .local_store import read_json, serialized, write_json
 
 CANDIDATE_FILE = "contact_profile_candidates.json"
 STATUSES = ("pending", "confirmed", "rejected")
@@ -380,7 +380,7 @@ class CandidateStore:
 
     def entries(self) -> dict[str, dict]:
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = read_json(self.path)
         except FileNotFoundError:
             return {}
         except RecursionError as exc:

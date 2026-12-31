@@ -332,13 +332,27 @@ def _extract_verified_to_staging(pkg: Path, verification: PackageVerification, s
     return sorted(top_items)
 
 
+def _runtime_names(target: Path) -> set[str]:
+    names = {EXECUTABLE_NAME, INSTALL_META_FILE, "_internal", *REQUIRED_LEGAL_FILES, *RECOMMENDED_DOCS}
+    names.update(_read_install_meta(target).get("managed_items") or [])
+    return {name.casefold() for name in names if isinstance(name, str)}
+
+
+def _check_conflicts(target: Path, incoming, managed):
+    owned = {name.casefold() for name in managed}
+    for name in incoming:
+        if is_user_preserved(name) or ((target / name).exists() and name.casefold() not in owned):
+            raise UpdaterError(f"更新与本地文件冲突，已停止：{name}")
+
+
 def _managed_top_items(install_dir: Path) -> list[str]:
     if not install_dir.exists():
         return []
+    names = _runtime_names(install_dir)
     return sorted(
         entry.name
         for entry in install_dir.iterdir()
-        if not is_user_preserved(entry.name)
+        if entry.name.casefold() in names and not is_user_preserved(entry.name)
     )
 
 
@@ -397,6 +411,8 @@ def install_package(
     """在全新目录安装校验通过的更新包（若目标目录已存在旧安装，自动走安全覆盖升级）。"""
     target = Path(install_dir)
     if target.exists() and _managed_top_items(target):
+        if not (target / EXECUTABLE_NAME).is_file():
+            raise UpdaterError("目标目录存在同名文件，请选择独立安装目录。")
         return upgrade_installation(
             package_path,
             target,
@@ -410,6 +426,7 @@ def install_package(
     installed_items: list[str] = []
     try:
         top_items = _extract_verified_to_staging(Path(package_path), verification, staging)
+        _check_conflicts(target, top_items, [])
         for name in top_items:
             _move_entry(staging / name, target / name)
             installed_items.append(name)
@@ -466,6 +483,8 @@ def upgrade_installation(
 
     prev_meta = _read_install_meta(target)
     prev_version = str(prev_meta.get("version") or "unknown")
+    if not (target / EXECUTABLE_NAME).is_file():
+        raise UpdaterError("未找到旧版程序，请核对安装目录。")
     managed_old = _managed_top_items(target)
 
     tx_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
@@ -484,6 +503,7 @@ def upgrade_installation(
             if not (staging / req).is_file():
                 raise PackageVerificationError(f"解压后缺少必需文件：{req}")
 
+        _check_conflicts(target, new_items, managed_old)
         # Step 3: 准备回退快照目录（在动任何旧文件前先留一份 config.json 副本，不触碰 data/）
         rb_payload.mkdir(parents=True, exist_ok=True)
         cfg_file = target / "config.json"
@@ -641,6 +661,8 @@ def rollback_installation(
         raise UpdaterError("没有可用的历史版本回退快照。")
 
     bid = str(manifest["backup_id"])
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", bid):
+        raise UpdaterError("回退快照编号错误。")
     rb_dir = rb_root / bid
     rb_payload = rb_dir / "payload"
     if not rb_payload.is_dir():
@@ -650,39 +672,44 @@ def rollback_installation(
     if not isinstance(expected_hashes, dict) or not expected_hashes:
         raise UpdaterError("回退快照缺少文件完整性清单，已拒绝回退。")
 
-    # 回退前先校验快照完整性
-    for rel_posix, expected_hash in expected_hashes.items():
-        p = rb_payload / Path(*PurePosixPath(rel_posix).parts)
-        if not p.is_file():
-            raise UpdaterError(f"回退快照缺少文件：{rel_posix}")
-        if sha256_file(p).lower() != str(expected_hash).lower():
-            raise UpdaterError(f"回退快照文件损坏：{rel_posix}")
+    if _collect_file_hashes(rb_payload) != expected_hashes:
+        raise UpdaterError("回退快照文件损坏或文件清单不匹配。")
+    prev_items = sorted(p.name for p in rb_payload.iterdir())
+    if prev_items != sorted(manifest.get("previous_items", [])):
+        raise UpdaterError("回退快照目录清单不匹配。")
 
     # 先把当前版本运行时文件暂存到临时目录，以便万一回退中途出错还能恢复现状
     current_items = _managed_top_items(target)
+    _check_conflicts(target, prev_items, current_items)
     stash = target / f"{STAGING_PREFIX}rb_{uuid.uuid4().hex[:8]}"
     stash.mkdir(parents=True, exist_ok=True)
     stashed: list[str] = []
     restored: list[str] = []
+    preserve_stash = False
+    cfg = target / "config.json"
+    cfg_changed = False
+    had_config = cfg.is_file()
     try:
         for name in current_items:
             _move_entry(target / name, stash / name)
             stashed.append(name)
 
-        prev_items = sorted(p.name for p in rb_payload.iterdir())
         for name in prev_items:
+            restored.append(name)
             src = rb_payload / name
             dst = target / name
             if src.is_dir():
                 shutil.copytree(src, dst)
             else:
                 shutil.copy2(src, dst)
-            restored.append(name)
 
         if restore_config_snapshot:
             snap_cfg = rb_dir / "config.json.snapshot"
             if snap_cfg.is_file():
-                shutil.copy2(snap_cfg, target / "config.json")
+                if had_config:
+                    shutil.copy2(cfg, stash / "config.json")
+                cfg_changed = True
+                shutil.copy2(snap_cfg, cfg)
 
         prev_meta = _read_install_meta(target)
         restored_ver = str(manifest.get("previous_version") or prev_meta.get("version") or "unknown")
@@ -718,19 +745,26 @@ def rollback_installation(
             "config_snapshot_restored": bool(restore_config_snapshot),
         }
     except Exception as exc:
-        for name in reversed(restored):
-            try:
+        try:
+            if cfg_changed:
+                if had_config:
+                    os.replace(stash / "config.json", cfg)
+                else:
+                    cfg.unlink(missing_ok=True)
+            for name in reversed(restored):
                 _remove_entry(target / name)
-            except OSError:
-                pass
-        for name in reversed(stashed):
-            try:
+            for name in reversed(stashed):
                 _move_entry(stash / name, target / name)
-            except OSError:
-                pass
+            manifest["state"] = "committed"
+            manifest.pop("rolled_back_at", None)
+            write_json(rb_dir / "manifest.json", manifest)
+        except Exception as recovery:
+            preserve_stash = True
+            raise UpgradeRollbackError(f"回退未完成，已保留恢复目录 {stash}：{recovery}") from exc
         raise UpgradeRollbackError(f"回退失败，已恢复回退前状态：{exc}") from exc
     finally:
-        shutil.rmtree(stash, ignore_errors=True)
+        if not preserve_stash:
+            shutil.rmtree(stash, ignore_errors=True)
 
 
 def write_update_handoff_script(
