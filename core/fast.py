@@ -153,6 +153,8 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
     sent = False
     def chunk(raw):
         nonlocal sent
+        if cancelled and cancelled():
+            return
         if raw:
             timing.first_text()
         if not sent and (result := preview(messages,target,raw,keep)):
@@ -161,6 +163,8 @@ def generate(messages, persona, *, provider, model, base_url, keep, note, target
     stream = {}
     if on_preview and spec.protocol == "openai":
         stream = dict(on_chunk=chunk,cancelled=cancelled)
+    elif cancelled is not None:
+        stream = dict(cancelled=cancelled)
     content = runtime.request(draft.chat,spec.protocol,base_url or spec.base,draft._api_key(draft.LLM_ENV),
                          model or spec.default,system,[user],temperature=0.65,max_tokens=220,
                          thinking=False,extra_body=extra,headers=spec.headers,timeout=timeout,fast=True,retry=retry,**stream)

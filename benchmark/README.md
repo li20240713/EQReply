@@ -48,7 +48,8 @@
 ## 离线检查
 
     python -X utf8 -m tools.regression
+    python -X utf8 -m tools.latency_baseline
     python -X utf8 -m benchmark.soak --wall-seconds 180
     python -X utf8 main.py --startup-check
 
-第二条用 180 秒模拟 24 小时的 17,280 个任务，覆盖调度、结果过滤、回复检查和积压检查。时间轴加速且使用模拟界面，不代表真实微信连续运行了 24 小时。第三条在 Windows 打开设置页后自动退出，不采集聊天或调用模型。可将 QT_QPA_PLATFORM 设为 offscreen 做离屏检查。
+第二条运行三类虚构私聊（闲聊、邀约变更、情绪倾诉）的离线延迟基线与 Windows 6 项稳定性验证（默认阻断网络，严格区分加速模拟与真实墙钟时长；在线评测需显式传入 `--online`，详见 `docs/LATENCY-STABILITY-BASELINE.md`）。第三条用 180 秒模拟 24 小时的 17,280 个任务，覆盖调度、结果过滤、回复检查和积压检查。时间轴加速且使用模拟界面，不代表真实微信连续运行了 24 小时。第四条在 Windows 打开设置页后自动退出，不采集聊天或调用模型。可将 QT_QPA_PLATFORM 设为 offscreen 做离屏检查。
