@@ -2,7 +2,7 @@
 import queue
 import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QVBoxLayout,
@@ -23,6 +23,12 @@ class ContactDialog(QDialog):
         self.messages = list(messages or [])
         self.extract_fn = extract_fn
         self.epoch_fn = epoch_fn
+        self.open_epoch = self._current_epoch()
+        self.poll = QTimer(self)
+        self.poll.setInterval(50)
+        self.poll.timeout.connect(self.drain_async_extractions)
+        self.finished.connect(self._stop_extract)
+        self.running_ticket = None
         self.chosen = None
         self.changed = set()
         self.pending_candidates = {}
@@ -78,6 +84,10 @@ class ContactDialog(QDialog):
         self.extract_btn.clicked.connect(self._extract_candidates)
         cand_head.addWidget(cand_title, 1)
         cand_head.addWidget(self.extract_btn)
+        self.clear_btn = QPushButton(T("清空候选"))
+        self.clear_btn.setAutoDefault(False)
+        self.clear_btn.clicked.connect(self._clear_candidates)
+        cand_head.addWidget(self.clear_btn)
         root.addLayout(cand_head)
 
         self.candidate_picker = QComboBox()
@@ -170,7 +180,8 @@ class ContactDialog(QDialog):
         self.save.setEnabled(bool(row or self.active))
         is_current = bool(row and self.profiles.contact(row) == self.active)
         self.apply.setEnabled(is_current)
-        self.extract_btn.setEnabled(is_current and bool(self.messages or self.extract_fn))
+        self.clear_btn.setEnabled(bool(row))
+        self.extract_btn.setEnabled(is_current and not self.running_ticket and bool(self.messages or self.extract_fn))
         self.status.setText("" if is_current or not row else T("此画像属于其他对象，仅可管理。"))
         self._reload_candidates()
 
@@ -315,23 +326,45 @@ class ContactDialog(QDialog):
             self.chosen = self.picker.currentData()
             self.accept()
 
+    def _stop_extract(self, *args):
+        self.poll.stop()
+        if self.running_ticket:
+            self.candidates.cancel_profile_jobs(self.running_ticket.profile_id)
+            self.running_ticket = None
+
+    def _clear_candidates(self):
+        uid = self.picker.currentData()
+        if not uid or QMessageBox.question(self, T("清空候选"),
+                T("删除此画像全部候选、处理记录和来源片段？已保存的画像不会改变。"),
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return
+        try:
+            self.candidates.purge_profile(uid)
+            self._reload_candidates()
+            self.status.setText(T("已清空此画像的候选记录。"))
+        except (OSError, ValueError):
+            self.status.setText(T("删除失败，请检查画像文件。"))
+
     def _extract_candidates(self):
         uid = self.picker.currentData()
         row = self.rows.get(uid)
-        if not uid or not row or self.profiles.contact(row) != self.active:
-            self.status.setText(T("未能提取候选，请先选中当前会话的已保存画像。"))
+        if not row or self.running_ticket:
+            return
+        if sum(self.profiles.contact(r) == self.active for r in self.rows.values()) > 1:
+            if QMessageBox.question(self, T("提取候选建议"),
+                    T("存在同名画像。确认本次私聊属于「{label}」？").format(label=row["label"]),
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+        if self.open_epoch != self._current_epoch() or uid != self.picker.currentData():
+            self.status.setText(T("会话或画像已变化，本次迟到候选结果已丢弃。"))
             return
         try:
-            ticket = self.candidates.begin_job(self.profiles, uid, self.active, epoch=self._current_epoch())
-            extractor = self.extract_fn or extract_candidates_local
-            raw_items = extractor(list(self.messages))
-            result = self.candidates.commit_job(
-                self.profiles, ticket, raw_items, current_epoch=self._current_epoch()
-            )
+            self.running_ticket, _ = self.start_async_extract()
+            self.extract_btn.setEnabled(False)
+            self.status.setText(T("正在本机提取本次私聊的候选建议…"))
+            self.poll.start()
         except (OSError, ValueError):
             self.status.setText(T("未能提取候选，请先选中当前会话的已保存画像。"))
-            return
-        self._apply_commit_result(uid, result)
 
     def start_async_extract(self, extractor=None):
         """启动后台异步提取，返回 (ticket, thread)；结果须经 drain_async_extractions() 安全校验落盘。"""
@@ -362,11 +395,21 @@ class ContactDialog(QDialog):
                 ticket, items = self._async_results.get_nowait()
             except queue.Empty:
                 break
-            if items is None:
+            if ticket == self.running_ticket:
+                self.running_ticket = None
+                self.poll.stop()
+                row = self.rows.get(self.picker.currentData())
+                self.extract_btn.setEnabled(bool(row and self.profiles.contact(row) == self.active
+                                                 and self.open_epoch == self._current_epoch()))
+            try:
+                if items is None:
+                    raise ValueError()
+                result = self.candidates.commit_job(
+                    self.profiles, ticket, items, current_epoch=self._current_epoch()
+                )
+            except (OSError, ValueError):
+                self.status.setText(T("未能提取候选，请先选中当前会话的已保存画像。"))
                 continue
-            result = self.candidates.commit_job(
-                self.profiles, ticket, items, current_epoch=self._current_epoch()
-            )
             results.append(result)
             if self.picker.currentData() == ticket.profile_id:
                 self._apply_commit_result(ticket.profile_id, result)

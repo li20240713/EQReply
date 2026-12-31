@@ -566,7 +566,17 @@ class ContactProfileCandidateTests(unittest.TestCase):
         # 选中 uid_a 并离线提取候选
         win.picker.setCurrentIndex(win.picker.findData(uid_a))
         self.assertTrue(win.extract_btn.isEnabled())
-        win.extract_btn.click()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel):
+            win.extract_btn.click()
+            self.assertIsNone(win.running_ticket)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            win.extract_btn.click()
+        from PySide6.QtTest import QTest
+        for _ in range(100):
+            if not win.running_ticket:
+                break
+            QTest.qWait(20)
+        self.assertIsNone(win.running_ticket)
 
         # 展示依据、时间和所属对象（含备注与稳定 ID 前缀）
         detail_text = win.candidate_detail.text()
@@ -710,9 +720,24 @@ class ContactProfileCandidateTests(unittest.TestCase):
             for forbidden in ("大学同学", "阿哲", "爬山", "手冲咖啡", "下班后不聊工作"):
                 self.assertNotIn(forbidden, prompt)
 
+    def test_clear_sources_preserves_profile(self):
+        uid = self.profiles.save(self.contact, "旧识", {"address": "林哥"})
+        original = self.profiles.entries()
+        ticket = self.candidates.begin_job(self.profiles, uid, self.contact)
+        self.candidates.commit_job(self.profiles, ticket, extract_candidates_local(FICTIONAL_MESSAGES))
+        self.assertTrue(self.candidates.entries())
+        win = ContactDialog(self.profiles, self.contact, candidates=self.candidates)
+        self.addCleanup(win.close)
+        win.picker.setCurrentIndex(win.picker.findData(uid))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            win.clear_btn.click()
+        self.assertFalse(self.candidates.entries())
+        self.assertEqual(original, self.profiles.entries())
+
     def test_main_open_profiles_wires_messages_and_epoch(self):
         uid = self.profiles.save(self.contact, "旧识", {"address": "林哥"})
-        state = dict(chat="林哲", job=None, app="wechat", contact_epoch=3)
+        state = dict(chat="林哲", job=None, app="wechat", contact_epoch=3,
+                     profile_live=[("her", "本次消息", None, None, None)])
         ui = Mock()
         ui.current_chat.return_value = "林哲"
         chat = dict(senders=[], target=None, history=[("her", "平时直接叫我阿哲就行", None, 102)])
@@ -724,7 +749,7 @@ class ContactProfileCandidateTests(unittest.TestCase):
             dialog.return_value.rows = self.profiles.entries()
             main.open_profiles()
             _, kwargs = dialog.call_args
-            self.assertEqual(len(kwargs["messages"]), 1)
+            self.assertEqual(kwargs["messages"], state["profile_live"])
             self.assertEqual(kwargs["epoch_fn"](), 3)
             refresh.assert_called_once_with(
                 profile=(self.contact, uid, self.profiles.confirmed(self.contact, uid))
