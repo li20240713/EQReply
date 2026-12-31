@@ -19,6 +19,11 @@ class EmbeddingIndexTests(unittest.TestCase):
             return semantic._embed_batch(["甲", "乙"], model="fake", base="https://example.invalid",
                                          key="offline")
 
+    def test_invalid_vector_never_reaches_cache(self):
+        for value in ("12", ["1"], [True], [None], [float("nan")], [float("inf")], [10**400], {"1": 2}):
+            with self.subTest(value=value), self.assertRaises(semantic.SemanticError):
+                self.batch({"embedding": value}, {"embedding": [1]})
+
     def test_out_of_order_indices_restore_input_order(self):
         self.assertEqual(self.batch({"index": 1, "embedding": [0, 1]},
                                     {"index": 0, "embedding": [1, 0]}),

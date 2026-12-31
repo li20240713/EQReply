@@ -89,9 +89,20 @@ def _embed_batch(texts: list[str], *, model: str, base: str, key: str,
                 if any(type(i) is not int for i in indices) or set(indices) != set(range(len(texts))):
                     raise SemanticError("embedding 返回索引与输入不匹配")
                 items.sort(key=lambda item: item["index"])
-            vecs = [[float(v) for v in (item.get("embedding") or [])] for item in items]
-            if any(not v for v in vecs):
-                raise SemanticError("embedding 返回数量/维度不对")
+            vecs = []
+            for item in items:
+                values = item.get("embedding")
+                if not isinstance(values, list) or not values or any(type(v) not in (float, int) for v in values):
+                    raise SemanticError("embedding 必须是非空数字数组")
+                try:
+                    vec = [float(v) for v in values]
+                except OverflowError:
+                    raise SemanticError("embedding 数值超出范围") from None
+                if not all(math.isfinite(v) for v in vec):
+                    raise SemanticError("embedding 含非有限数值")
+                vecs.append(vec)
+            if not vecs:
+                return []
             dim = len(vecs[0])
             if any(len(v) != dim for v in vecs):
                 raise SemanticError("embedding 维度不一致")
