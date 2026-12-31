@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QPushButton, QSizeGrip, QSizePolicy,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QPushButton, QSizeGrip, QSizePolicy,
     QDialog, QStackedWidget, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
@@ -19,7 +19,7 @@ from qfluentwidgets import (
     setCustomStyleSheet, setFont, setTheme, setThemeColor,
 )
 
-from app import i18n, settings
+from app import config_transfer, i18n, settings
 from app.version import VERSION
 from core.rubric import LABELS, ordered
 import time
@@ -818,6 +818,20 @@ class Overlay:
         self.debugSwitch.checkedChanged.connect(self._debug_toggled)  # 这个开关立刻生效，不等「保存设置」
         debug_row.addWidget(self.debugSwitch)
         box.addLayout(debug_row)
+        transfer_row = QHBoxLayout()
+        transfer_row.addWidget(_tlabel("配置导入与导出", 13), 1)
+        self.exportConfigButton = bind(PushButton(""), "导出配置")
+        bind(self.exportConfigButton, "按选定范围导出配置，默认排除 API 密钥、样本和聊天正文", "setToolTip")
+        self.exportConfigButton.clicked.connect(self._export_config)
+        transfer_row.addWidget(self.exportConfigButton)
+        self.importConfigButton = bind(PushButton(""), "导入配置")
+        bind(self.importConfigButton, "导入配置包或旧版 config.json，导入前自动备份", "setToolTip")
+        self.importConfigButton.clicked.connect(self._import_config)
+        transfer_row.addWidget(self.importConfigButton)
+        box.addLayout(transfer_row)
+        box.addWidget(self._hint(
+            "导入导出默认排除 API 密钥、聊天正文与表达样本；存档加密与备份由后续存档保护机制独立处理。"
+        ))
         body.addWidget(system)
         self.settingsFeedback = _label("", 13, _ACCENT)
         self.settingsFeedback.hide()
@@ -1175,6 +1189,99 @@ class Overlay:
         settings.save(debug_view_on=on)
         if self.on_toggle_debug:
             self.on_toggle_debug(on)
+
+    def _choose_transfer_scopes(self, *, title, confirm_text, available=None):
+        """选择配置导入/导出范围；默认仅勾选非敏感核心范围。"""
+        labels = [
+            (config_transfer.SCOPE_GENERAL, "通用设置（语言、更新与调试开关）", True),
+            (config_transfer.SCOPE_REPLY, "回复与记忆设置（人设、备注与上下文）", True),
+            (config_transfer.SCOPE_MODELS, "模型配置（来源与模型名，不含密钥）", True),
+            (config_transfer.SCOPE_PROFILES, "联系人画像（可选，不含聊天记录）", False),
+            (config_transfer.SCOPE_STYLE_STATS, "聚合风格统计（可选，仅数字计数）", False),
+        ]
+        allowed = set(available) if available is not None else set(config_transfer.ALL_SCOPES)
+        dlg = QDialog(self.win)
+        dlg.setWindowTitle(T(title))
+        dlg.setModal(True)
+        dlg.resize(390, 290)
+        dlg.setStyleSheet("QDialog {background: #f5f8f6;}")
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(8)
+        layout.addWidget(_tlabel(title, 15, _INK, True))
+        checks = []
+        for scope_id, text, default_on in labels:
+            if scope_id not in allowed:
+                continue
+            cb = CheckBox(T(text), dlg)
+            cb.setChecked(default_on if available is None else (scope_id in config_transfer.DEFAULT_SCOPES or len(allowed) <= 2))
+            layout.addWidget(cb)
+            checks.append((scope_id, cb))
+        layout.addWidget(_tlabel("默认严格排除 API 密钥、聊天正文和个人表达样本。", 12, _MUTED))
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = PushButton(T("取消"), dlg)
+        cancel.clicked.connect(dlg.reject)
+        btns.addWidget(cancel)
+        ok = PrimaryPushButton(T(confirm_text), dlg)
+        ok.clicked.connect(dlg.accept)
+        btns.addWidget(ok)
+        layout.addLayout(btns)
+        try:
+            if dlg.exec() != QDialog.Accepted:
+                return None
+            return [sid for sid, cb in checks if cb.isChecked()]
+        finally:
+            dlg.deleteLater()
+
+    def _export_config(self):
+        scopes = self._choose_transfer_scopes(title="选择导出范围", confirm_text="下一步")
+        if not scopes:
+            if scopes == []:
+                self._settings_feedback("请至少选择一个配置范围。", error=True)
+            return
+        dest, _ = QFileDialog.getSaveFileName(
+            self.win, T("导出配置"), "eqreply-config.json", "JSON (*.json)"
+        )
+        if not dest:
+            return
+        try:
+            result = config_transfer.export_config(dest, scopes=scopes)
+        except Exception as exc:
+            self._settings_feedback(f"导出配置失败：{exc}", error=True)
+            return
+        self._settings_feedback(
+            T("已导出配置（{count} 项范围，不含密钥与聊天正文）。").format(count=len(result["scopes"]))
+        )
+
+    def _import_config(self):
+        src, _ = QFileDialog.getOpenFileName(
+            self.win, T("导入配置"), "", "JSON (*.json)"
+        )
+        if not src:
+            return
+        try:
+            info = config_transfer.preview_import(src)
+        except Exception as exc:
+            self._settings_feedback(f"导入配置校验失败：{exc}", error=True)
+            return
+        scopes = self._choose_transfer_scopes(
+            title="选择导入范围", confirm_text="导入", available=info["available_scopes"]
+        )
+        if not scopes:
+            if scopes == []:
+                self._settings_feedback("请至少选择一个配置范围。", error=True)
+            return
+        try:
+            result = config_transfer.import_config(src, scopes=scopes)
+        except Exception as exc:
+            self._settings_feedback(f"导入配置失败：{exc}", error=True)
+            return
+        runtime.pool.invalidate()
+        self._load_settings()
+        self._settings_feedback(
+            T("已导入配置（{count} 项范围，已自动备份原配置）。").format(count=len(result["applied_scopes"]))
+        )
 
     def _clear_archive(self):
         """设置页「清空聊天存档」：调用 main 清本地存档 + 内存历史，然后给反馈。"""

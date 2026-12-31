@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys  # 只为下面这一处：打包后 __file__ 指向临时解包目录，config.json 得放在 exe 旁边才存得住
+import tempfile
 
 if __package__ in (None, ""):  # 直接 python app/settings.py 跑自测时也能找到 core/
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -110,6 +111,11 @@ def _clamp_context(value) -> int:
 def context() -> int:
     """参考上下文条数：起草、判断、排序各看最近多少条消息。3~30，默认 20；缺失/脏数据一律退默认值。"""
     return _clamp_context(_read("context", _DEFAULT_CONTEXT))
+
+
+def root_dir() -> str:
+    """程序根目录（源码根目录或打包后的 exe 所在目录）。"""
+    return _ROOT
 
 
 def data_dir() -> str:
@@ -396,8 +402,20 @@ def save(persona_text: str | None = None, context_note_text: str | None = None,
         data["lang"] = lang
     if raw.get("schema") != _SCHEMA or "relationship" in raw or "style" in raw:
         _backup_v1()  # 旧配置先留一份 config.json.bak-v1；已有备份不覆盖
-    with open(_CONFIG, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
+    parent = os.path.dirname(os.path.abspath(_CONFIG)) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+        os.replace(tmp_path, _CONFIG)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
