@@ -36,6 +36,27 @@ from core.reply_samples import (
 
 
 class ReplySamplesCoreTests(unittest.TestCase):
+    def test_draft_samples_require_matching_consent(self):
+        import main
+        from core import sample_retrieval as sr
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            store = ReplySampleStore(root, enabled=True)
+            for i, reply in enumerate(["刚下班呢", "窝家里呢", "摸鱼呢", "刚吃完饭", "在家打游戏"]):
+                store.record_pair(app="wechat", contact_key="模拟好友", incoming="在干嘛" + "呀"*i, reply=reply)
+            msgs = [("her", "在干嘛呀", None)]
+            scene = main.scenario(msgs, None, 10)
+            info = sr.build_outbound_disclosure("deepseek", app="wechat", contact_key="模拟好友", scene=scene)
+            job = dict(title="模拟好友", msgs=msgs, keep=10,
+                       sample_request=("wechat", scene, sr.confirm_outbound_consent(info)))
+            with patch.object(main, "get_reply_samples", return_value=store):
+                self.assertIn("<personal_style_samples>", main.sample_hint(job, "deepseek", "", ""))
+                self.assertFalse(main.sample_hint(job, "openai", "", ""))
+                self.assertFalse(main.sample_hint(job, "deepseek", "other-model", ""))
+                store.pause()
+                self.assertFalse(main.sample_hint(job, "deepseek", "", ""))
+
+
     def setUp(self):
         self.root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("禁止联网")))

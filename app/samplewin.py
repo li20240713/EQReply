@@ -216,6 +216,10 @@ class ReplySampleDialog(QDialog):
             btn.clicked.connect(callback)
             actions.addWidget(btn)
         root.addLayout(actions)
+        self.use_btn = QPushButton(_tr("本次参考相似样本起草"))
+        self.use_btn.setAutoDefault(False)
+        self.use_btn.clicked.connect(self.accept)
+        root.addWidget(self.use_btn)
 
         self._sync_consent_controls()
         self.reload(select_app=self._initial_app, select_contact=self._initial_contact_key)
@@ -232,6 +236,7 @@ class ReplySampleDialog(QDialog):
         finally:
             self._syncing = False
         self.pause_btn.setEnabled(enabled)
+        self.use_btn.setEnabled(enabled and not paused and bool(self._initial_contact_key))
         self.pause_btn.setText(_tr("恢复采集") if paused else _tr("暂停采集"))
         if not enabled:
             self.consent_status.setText(_tr("已关闭（默认）：不采集新对话，不创建样本文件。"))

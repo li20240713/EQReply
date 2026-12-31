@@ -360,7 +360,7 @@ class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, result_of=None,
                  on_toggle_debug=None, on_language_changed=None, on_refresh=None,
                  on_clear_archive=None, on_backfill_toggle=None, on_delete_archive=None, on_rebuild=None,
-                 on_profiles=None):
+                 on_profiles=None, on_samples=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
         on_refresh() → 主界面「刷新」按钮：用当前会话已有记录重新生成回复建议。
@@ -386,6 +386,7 @@ class Overlay:
         self.on_language_changed = on_language_changed
         self.on_refresh = on_refresh
         self.on_profiles = on_profiles
+        self.on_samples = on_samples
         self._on_preferences = None
         self.on_clear_archive = on_clear_archive
         self.on_delete_archive = on_delete_archive
@@ -1041,6 +1042,9 @@ class Overlay:
         self.preferenceButton.setFocusPolicy(Qt.StrongFocus)
         self.preferenceButton.clicked.connect(self._open_preferences)
         pref_action.addWidget(self.preferenceButton)
+        self.sampleButton = bind(PushButton(FIF.EDIT, ""), "个人回复样本库")
+        self.sampleButton.clicked.connect(self._open_samples)
+        pref_action.addWidget(self.sampleButton)
         pref_action.addStretch(1)
         box.addLayout(pref_action)
         box.addWidget(self._hint("管理手动确认样例与自动风格统计，仅在本机按对象与场景统计，不另存原文。"))
@@ -1494,6 +1498,12 @@ class Overlay:
         if self.on_profiles:
             self.on_profiles()
             self._refresh_contacts_summary()
+        else:
+            self._settings_feedback("当前为预览模式，请在主程序中打开此管理窗口。")
+
+    def _open_samples(self):
+        if self.on_samples:
+            self.on_samples()
         else:
             self._settings_feedback("当前为预览模式，请在主程序中打开此管理窗口。")
 

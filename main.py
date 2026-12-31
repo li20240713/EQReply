@@ -372,8 +372,57 @@ def collect_live_sample(title, chat, new, anchor, observed, prior):
         return None
 
 
+def request_sample_draft(owner, epoch):
+    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtCore import Qt
+    from core import sample_retrieval as sr
+    app, title, member = owner
+    def valid():
+        return (not member and epoch == state.get("contact_epoch", 0)
+                and preference_owner(ov.current_chat()) == owner
+                and settings.reply_samples_enabled() and not settings.reply_samples_paused())
+    if not valid():
+        return
+    chat = chat_of(title)
+    revision = chat["rev"]
+    msgs = list(chat["history"])
+    last = max((i for i, m in enumerate(msgs) if m[0] == "her"), default=-1)
+    if last < 0:
+        return
+    msgs = msgs[:last + 1]
+    keep = context_window.choose(msgs, None, settings.context())
+    scene = scenario(msgs, None, keep)
+    disclosure = sr.build_outbound_disclosure(
+        settings.draft_provider(), model=settings.draft_model(), base_url=settings.draft_base_url(),
+        app=app, contact_key=title, scene=scene)
+    ask = QMessageBox(ov.win)
+    ask.setTextFormat(Qt.PlainText)
+    ask.setWindowTitle("仅本次参考样本")
+    ask.setText(f"当前会话：{title}\n{disclosure.scope_summary}\n同名会话可能混用。是否允许本次起草使用原句？")
+    ask.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+    ask.setDefaultButton(QMessageBox.Cancel)
+    if ask.exec() != QMessageBox.Yes or not valid() or chat["rev"] != revision:
+        return
+    ov._back_home()
+    start_analyze(title, msgs, sample_request=(app, scene, sr.confirm_outbound_consent(disclosure)))
+
+
+def sample_hint(job, provider, model, base):
+    from core import sample_retrieval as sr
+    app, scene, consent = job["sample_request"]
+    retriever = sr.SampleRetriever(get_reply_samples(), config=sr.RetrievalConfig(allow_when_paused=False))
+    try:
+        result = retriever.retrieve(app=app, contact_key=job["title"], scene=scene,
+                                    messages=job["msgs"], keep=job["keep"], provider=provider,
+                                    model=model, base_url=base, outbound_consent=consent)
+        return "" if result.fallback_used else sr.build_sample_prompt_block(result.samples)
+    finally:
+        retriever.close()
+
+
 def open_reply_samples():
     from app.samplewin import ReplySampleDialog
+    epoch = state.get("contact_epoch", 0)
 
     owner = preference_owner(ov.current_chat())
     store = ReplySampleStore(
@@ -392,7 +441,8 @@ def open_reply_samples():
         initial_contact_key=normalize_contact_key(owner[0], owner[1]) if owner else "",
     )
     try:
-        dialog.exec()
+        if dialog.exec() == 1 and owner:
+            request_sample_draft(owner, epoch)
     finally:
         dialog.deleteLater()
 
@@ -606,6 +656,10 @@ def analyze_bg(job):
         spec = fast.draft.DRAFT_PROVIDERS.get(provider)
         if spec:
             job["route"] = (base or spec.base or "", model or spec.default)
+        if job.get("sample_request") and not target:
+            block = sample_hint(job, provider, model, base)
+            if block and state["job"] is job:
+                memory = dict(memory or {}, sample_block=block)
         reply = fast.live(msgs, settings.persona(), deadline=job["deadline"],
                               stale=lambda: state["job"] is not job or job.get("expired", False) or job.get("epoch",runtime.pool.epoch) != runtime.pool.epoch,
                               publish=lambda v: results.put((job, "preview", v)),
@@ -708,7 +762,7 @@ def check_update_bg():
         update_result.put(r)
 
 
-def start_analyze(title, msgs, *, profile=None, capture=None):
+def start_analyze(title, msgs, *, profile=None, capture=None, sample_request=None):
     if state.get("backfill"):
         return  # 补录历史期间不触发模型，避免把旧消息当新消息回复
     if not settings.has_llm_key():
@@ -738,6 +792,8 @@ def start_analyze(title, msgs, *, profile=None, capture=None):
             return
         job.update(profile=fields, profile_id=uid)
         chat_of(title)["result"] = None
+    if sample_request:
+        job["sample_request"] = sample_request
     state["job"] = job
     if preferences and preferences.active and not job.get("profile"):
         owner = preference_owner(title)
@@ -1291,7 +1347,7 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     backfill_on = multiprocessing.Event()  # 置位=子进程改发整屏快照（历史补录模式）
     child = dbg = None
     ov = Overlay(on_fill=fill_reply, on_toggle_capture=on_toggle_capture,
-                 on_profiles=open_profiles,
+                 on_profiles=open_profiles, on_samples=open_reply_samples,
                  on_toggle_debug=set_debug,
                  on_language_changed=on_language_changed, on_refresh=refresh_analysis,
                  on_clear_archive=clear_archive, on_delete_archive=delete_archive, on_rebuild=start_rebuild, on_backfill_toggle=set_backfill,
