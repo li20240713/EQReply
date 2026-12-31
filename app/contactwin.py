@@ -40,8 +40,9 @@ class ContactDialog(QDialog):
             "QDialog {background:#f3f6f4;} QLabel {color:#23382c;}"
             "QLineEdit, QComboBox, QPushButton {background:white; padding:7px;"
             "border:1px solid #d3ded7; border-radius:6px;}"
-            "QPushButton#use:enabled {background:#087a45;color:white;}"
-            "QPushButton#confirm:enabled {background:#0b6e4f;color:white;}"
+            "QLineEdit:focus, QComboBox:focus, QPushButton:focus {border:1.5px solid #07c160; outline:none;}"
+            "QPushButton#use:enabled {background:#087a45;color:white;border-color:#087a45;}"
+            "QPushButton#confirm:enabled {background:#0b6e4f;color:white;border-color:#0b6e4f;}"
             "QPushButton#delete:enabled {color:#b42318;}"
             "QPushButton:disabled {color:#8a9891;}"
         )
