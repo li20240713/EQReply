@@ -78,10 +78,19 @@ def _embed_batch(texts: list[str], *, model: str, base: str, key: str,
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            items = data.get("data") or []
-            items = sorted(items, key=lambda x: x.get("index", 0))
+            items = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise SemanticError("embedding 返回格式不对")
+            if len(items) != len(texts):
+                raise SemanticError("embedding 返回数量/维度不对")
+            # 全部省略 index 时沿用返回顺序；否则必须与本批输入一一对应，避免缓存错位。
+            if any("index" in item for item in items):
+                indices = [item.get("index") for item in items]
+                if any(type(i) is not int for i in indices) or set(indices) != set(range(len(texts))):
+                    raise SemanticError("embedding 返回索引与输入不匹配")
+                items.sort(key=lambda item: item["index"])
             vecs = [[float(v) for v in (item.get("embedding") or [])] for item in items]
-            if len(vecs) != len(texts) or any(not v for v in vecs):
+            if any(not v for v in vecs):
                 raise SemanticError("embedding 返回数量/维度不对")
             dim = len(vecs[0])
             if any(len(v) != dim for v in vecs):
