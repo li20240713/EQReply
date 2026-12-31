@@ -398,7 +398,12 @@ class ArchiveWindow(QDialog):
         if not chat or group not in memory_layers.EDITABLE_GROUPS:
             return
         try:
-            action(chat, group)
+            # Editing by row position is safe only while the displayed snapshot is current.
+            with self.store.write_lock:
+                current = self.store.load(chat)
+                if current.get("summary") != self._data.get("summary"):
+                    raise ValueError("存档已变化，请刷新后重试。")
+                action(chat, group)
         except OSError:
             self._data = self.store.load(chat)
             self._render()

@@ -224,6 +224,19 @@ class ArchiveMigrationAndBackupTests(unittest.TestCase):
         for forbidden in (SECRET_LINE, PROFILE_NOTE, SAMPLE_UTTERANCE, BACKUP_PASSPHRASE, WRONG_PASSPHRASE, FAKE_API_KEY):
             self.assertNotIn(forbidden, combined)
 
+    def test_encrypted_event_cancel_and_reopen(self):
+        from core.memory import MemoryStore
+        root = self.tmp / "data"
+        store = MemoryStore(root)
+        store.append("模拟", [("her", "周五见面。")])
+        store.set_summary("模拟", "- [约定] 周五见面。", included_ids=[1])
+        migrate_to_encrypted(root, protector=self.machine_a, recovery_secret=generate_recovery_key(), kdf_n=TEST_KDF_N)
+        with unlocked_vault(ArchiveVault.unlock(root, protector=self.machine_a)):
+            store.cancel_memory_item("模拟", "events", 0)
+        self.assertTrue(is_encrypted_envelope(Path(store._path("模拟")).read_bytes()))
+        with unlocked_vault(ArchiveVault.unlock(root, protector=self.machine_a)):
+            self.assertFalse(MemoryStore(root).list_memory("模拟", "events")[0]["active"])
+
     def test_profile_candidates_survive_migration(self):
         from core.profile_candidates import CandidateStore, extract_candidates_local
         root = self.tmp / "data"

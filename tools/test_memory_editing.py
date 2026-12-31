@@ -453,6 +453,22 @@ class MemoryEditingTests(unittest.TestCase):
         for meta in ("source_ids", "evidence_ids", "closed_by", "manual", "cancelled"):
             self.assertNotIn(meta, summary)
 
+    def test_stale_editor_refuses_to_overwrite_other_changes(self):
+        self.store.append(self.chat, [("her", "我喜欢喝红茶。")])
+        self.store.set_summary(self.chat, "- [事实] 我喜欢喝红茶。", included_ids=[1])
+        win = archivewin.ArchiveWindow(self.store)
+        self.addCleanup(win.close)
+        win.show()
+        self.app.processEvents()
+        win.layerBox.setCurrentIndex(win.layerBox.findData("facts"))
+        win.entryBox.setCurrentIndex(win.entryBox.findData(0))
+        win.entryTextEdit.setText("来自旧窗口的修改。")
+        memory.MemoryStore(self.root).edit_memory_item(self.chat, "facts", 0, text="新的更正。")
+        before = self.store.load(self.chat)
+        win.saveEntryButton.click()
+        self.assertEqual(self.store.load(self.chat), before)
+        self.assertTrue(win.editStatusLabel.text())
+
     def test_archive_window_headless_ui_end_to_end(self):
         self.addCleanup(i18n.reload, i18n.language())
         i18n.reload("zh")
