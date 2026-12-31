@@ -908,10 +908,20 @@ class _EmptyUpdate(str):
 _EMPTY_UPDATE = _EmptyUpdate()
 
 
+def _summary_object(pairs):
+    # json.loads 默认保留同名字段的最后一个值，可能静默丢掉前面的约定。
+    card = dict(pairs)
+    if len(card) != len(pairs):
+        raise SummaryError("摘要中存在重复字段")
+    return card
+
+
 def parse_summary(text, previous="", *, removed=None, stored=None, full=False):
     """Validate the entire delta before advancing the archive cursor."""
     try:
-        card = json.loads(text)
+        card = json.loads(text, object_pairs_hook=_summary_object)
+    except SummaryError:
+        raise
     except (ValueError, RecursionError):
         raise SummaryError("模型未返回完整摘要") from None
     # previous 是本次提示里的编号表，可能临时带回了移出展示范围的旧条目。
