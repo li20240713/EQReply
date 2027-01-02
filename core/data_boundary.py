@@ -1,11 +1,330 @@
-"""Offline redaction and local heuristics only. No routing or service configuration."""
+"""Local-first data boundary: egress policy, redaction, outbound manifests, local fallbacks.
+
+Stdlib only at module top; project modules (``core.providers``, ``core.guard``,
+``core.tone``, ``core.fast``) are imported lazily so this module never fails to
+import when those are missing.
+"""
+
 from __future__ import annotations
+
 import os
 import re
-from dataclasses import dataclass
-from typing import Any, Sequence
+import threading
+from collections import deque
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Iterator, Sequence
+
+__all__ = [
+    "MODE_LOCAL_ONLY",
+    "MODE_HYBRID",
+    "VALID_MODES",
+    "PIPELINE_STAGES",
+    "CLOUD_ELIGIBLE_STAGES",
+    "LocalOnlyEgressError",
+    "normalize_mode",
+    "normalize_cloud_stages",
+    "STAGE_INVENTORY",
+    "get_mode",
+    "get_cloud_stages",
+    "set_mode",
+    "reset_runtime_state",
+    "mode_scope",
+    "stage_destination",
+    "allows_cloud",
+    "local_only_egress_disabled",
+    "sanitize_endpoint",
+    "require_cloud_allowed",
+    "RedactionResult",
+    "redact_text",
+    "redact_payload",
+    "OutboundManifest",
+    "build_outbound_manifest",
+    "record_manifest",
+    "recent_manifests",
+    "clear_manifests",
+    "local_classify_intent",
+    "local_summarize_messages",
+    "local_proofread_messages",
+    "local_draft_replies",
+    "local_retrieve_messages",
+]
+
+# ---------------------------------------------------------------------------
+# 1. Constants
+# ---------------------------------------------------------------------------
 
 MODE_LOCAL_ONLY = "local_only"
+MODE_HYBRID = "hybrid"
+VALID_MODES = (MODE_LOCAL_ONLY, MODE_HYBRID)
+
+PIPELINE_STAGES = ("ocr", "intent", "summarization", "proofreading", "retrieval", "drafting")
+CLOUD_ELIGIBLE_STAGES = ("intent", "summarization", "proofreading", "retrieval", "drafting")
+
+
+class LocalOnlyEgressError(RuntimeError):
+    """Raised when a stage tries to leave the machine while local-only is enforced."""
+
+    def __init__(self, stage: str, endpoint: str = "") -> None:
+        self.stage = stage
+        self.endpoint = endpoint
+        super().__init__(
+            f"stage={stage!r} 当前为本地模式，禁止出网 (endpoint={endpoint!r})"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 2. Normalization
+# ---------------------------------------------------------------------------
+
+
+def normalize_mode(value: Any, *, default: str = MODE_HYBRID) -> str:
+    """Normalize a mode value; unknown values fail closed to local-only."""
+    if value is None:
+        return default
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if not text:
+            return default
+        if text in VALID_MODES:
+            return text
+        return MODE_LOCAL_ONLY
+    return MODE_LOCAL_ONLY
+
+
+def normalize_cloud_stages(stages: Any) -> tuple[str, ...]:
+    """Keep unique cloud-eligible stages in canonical order; ``ocr`` is never allowed."""
+    if stages is None:
+        return CLOUD_ELIGIBLE_STAGES
+    if isinstance(stages, str):
+        stages = [stages]
+    try:
+        candidates = list(stages)
+    except TypeError:
+        return CLOUD_ELIGIBLE_STAGES
+    wanted = set()
+    for item in candidates:
+        if isinstance(item, str):
+            name = item.strip().lower()
+            if name in CLOUD_ELIGIBLE_STAGES:
+                wanted.add(name)
+    return tuple(stage for stage in CLOUD_ELIGIBLE_STAGES if stage in wanted)
+
+
+# ---------------------------------------------------------------------------
+# 3. Stage inventory
+# ---------------------------------------------------------------------------
+
+STAGE_INVENTORY: dict[str, dict[str, object]] = {
+    "ocr": {
+        "stage": "ocr",
+        "label_zh": "截图文字识别",
+        "description_zh": "把聊天截图识别成文本，原始图像与识别结果都留在本机。",
+        "local_component": "app/worker.py（RapidOCR 3.x / PP-OCRv6）",
+        "cloud_component": "无（该阶段永不出网）",
+        "local_destination": "local",
+        "hybrid_destination": "local",
+        "always_local": True,
+        "outbound_fields": [],
+        "excluded_fields": ["raw_frame_rgb", "window_screenshot", "debug_frame_bytes"],
+        "local_fallback_zh": "OCR 始终在本机执行，不存在云端回退。",
+    },
+    "intent": {
+        "stage": "intent",
+        "label_zh": "意图与场景判断",
+        "description_zh": "判断对方这句话的字面问题、真实意图、风险等级与是否该现在回。",
+        "local_component": "core/tone.py + core/guard.py（本地）",
+        "cloud_component": "core/jev_client.py（OpenRouter 或 TypeSafe）",
+        "local_destination": "local",
+        "hybrid_destination": "cloud",
+        "always_local": False,
+        "outbound_fields": [
+            "recent_messages",
+            "context_note",
+            "memory_summary",
+            "reply_to",
+            "persona(stage_c_only)",
+        ],
+        "excluded_fields": ["api_key", "token", "id_card", "bank_card", "password", "address"],
+        "local_fallback_zh": "云端不可用时改用本地启发式判定，结论保守处理。",
+    },
+    "summarization": {
+        "stage": "summarization",
+        "label_zh": "对话摘要",
+        "description_zh": "把历史对话压缩成约定与事实要点，供后续回复参考。",
+        "local_component": "local_summarize_messages（本地）",
+        "cloud_component": "core/memory.py:summarize_messages",
+        "local_destination": "local",
+        "hybrid_destination": "cloud",
+        "always_local": False,
+        "outbound_fields": ["previous_summary_numbered", "message_batch_max_60_x_500"],
+        "excluded_fields": ["api_key", "token", "id_card", "bank_card", "password", "address"],
+        "local_fallback_zh": "云端不可用时保留旧摘要并追加本地抽取的约定/事实行。",
+    },
+    "proofreading": {
+        "stage": "proofreading",
+        "label_zh": "消息清洗与校对",
+        "description_zh": "清理空白与无意义短碎片，修正明显错字。",
+        "local_component": "local_proofread_messages（本地）",
+        "cloud_component": "core/memory.py:proofread_archive",
+        "local_destination": "local",
+        "hybrid_destination": "cloud",
+        "always_local": False,
+        "outbound_fields": ["archive_window_messages", "ocr_variants"],
+        "excluded_fields": ["api_key", "token", "id_card", "bank_card", "password", "address"],
+        "local_fallback_zh": "云端不可用时只做空白规整与噪声片段删除，不改写语义。",
+    },
+    "retrieval": {
+        "stage": "retrieval",
+        "label_zh": "相关消息检索",
+        "description_zh": "从本地消息库中召回与当前话题相关的历史片段。",
+        "local_component": "MemoryStore.retrieve（关键词，本地）",
+        "cloud_component": "core/semantic.py OpenRouter /embeddings",
+        "local_destination": "local",
+        "hybrid_destination": "cloud",
+        "always_local": False,
+        "outbound_fields": ["query_text", "archive_messages_missing_cache"],
+        "excluded_fields": ["api_key", "token", "id_card", "bank_card", "password", "address"],
+        "local_fallback_zh": "云端不可用时直接使用本地检索结果，不做重排。",
+    },
+    "drafting": {
+        "stage": "drafting",
+        "label_zh": "回复起草",
+        "description_zh": "生成候选回复并选出最合适的一条。",
+        "local_component": "core/fast.py:local_options + core/guard.py（本地）",
+        "cloud_component": "core/fast.py & core/draft.py -> core/llm.py",
+        "local_destination": "local",
+        "hybrid_destination": "cloud",
+        "always_local": False,
+        "outbound_fields": [
+            "recent_messages",
+            "persona",
+            "context_note",
+            "memory_summary",
+            "relevant_history",
+            "voice_hint",
+            "contact_confirmed_fields",
+            "sample_block_if_confirmed",
+        ],
+        "excluded_fields": [
+            "raw_screenshot",
+            "full_archive",
+            "api_keys",
+            "contact_local_note",
+            "unconfirmed_candidates",
+            "unconfirmed_samples",
+        ],
+        "local_fallback_zh": "云端不可用时使用本地模板护栏生成保守回复。",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# 4. Runtime state (thread-safe)
+# ---------------------------------------------------------------------------
+
+_LOCK = threading.RLock()
+_mode = MODE_HYBRID
+_cloud_stages: tuple[str, ...] = CLOUD_ELIGIBLE_STAGES
+_manifests: deque = deque(maxlen=100)
+
+
+def get_mode() -> str:
+    with _LOCK:
+        return _mode
+
+
+def get_cloud_stages() -> tuple[str, ...]:
+    with _LOCK:
+        return _cloud_stages
+
+
+def set_mode(mode: Any, *, cloud_stages: Any = None) -> tuple[str, tuple[str, ...]]:
+    """Set the runtime mode (and optionally the cloud-eligible stages)."""
+    global _mode, _cloud_stages
+    new_mode = normalize_mode(mode)
+    with _LOCK:
+        _mode = new_mode
+        if cloud_stages is not None:
+            _cloud_stages = normalize_cloud_stages(cloud_stages)
+        return _mode, _cloud_stages
+
+
+def reset_runtime_state() -> None:
+    global _mode, _cloud_stages
+    with _LOCK:
+        _mode = MODE_HYBRID
+        _cloud_stages = CLOUD_ELIGIBLE_STAGES
+        _manifests.clear()
+
+
+@contextmanager
+def mode_scope(mode: Any, *, cloud_stages: Any = None) -> Iterator[tuple[str, tuple[str, ...]]]:
+    """Temporarily switch mode, restoring the previous state on exit."""
+    global _mode, _cloud_stages
+    with _LOCK:
+        prev_mode = _mode
+        prev_stages = _cloud_stages
+    current = set_mode(mode, cloud_stages=cloud_stages)
+    try:
+        yield current
+    finally:
+        with _LOCK:
+            _mode = prev_mode
+            _cloud_stages = prev_stages
+
+
+def _destination_for(stage: str, mode: str, cloud_stages: Sequence[str]) -> str:
+    name = (stage or "").strip().lower()
+    if name == "ocr" or mode == MODE_LOCAL_ONLY or name not in tuple(cloud_stages):
+        return "local"
+    return "cloud"
+
+
+def stage_destination(stage: str) -> str:
+    with _LOCK:
+        return _destination_for(stage, _mode, _cloud_stages)
+
+
+def allows_cloud(stage: str) -> bool:
+    return stage_destination(stage) == "cloud"
+
+
+def local_only_egress_disabled() -> bool:
+    """True when the process is in local-only mode (every stage stays on the machine)."""
+    return get_mode() == MODE_LOCAL_ONLY
+
+
+def sanitize_endpoint(endpoint: str) -> str:
+    """Strip userinfo, query and fragment from an endpoint URL."""
+    if not endpoint or not isinstance(endpoint, str):
+        return ""
+    try:
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(endpoint.strip())
+        host = parts.hostname or ""
+        netloc = host
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+        if port:
+            netloc = f"{host}:{port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:
+        return ""
+
+
+def require_cloud_allowed(stage: str, endpoint: str = "") -> None:
+    if not allows_cloud(stage):
+        raise LocalOnlyEgressError(stage, sanitize_endpoint(endpoint))
+
+
+# ---------------------------------------------------------------------------
+# 5. Sensitive-field redaction
+# ---------------------------------------------------------------------------
 
 _PLACEHOLDERS: dict[str, str] = {
     "api_key_or_token": "[已脱敏:密钥]",
@@ -215,6 +534,166 @@ def redact_payload(obj: Any) -> tuple[object, dict]:
         "categories": list(order),
     }
     return redacted, summary
+
+
+# ---------------------------------------------------------------------------
+# 6. Outbound manifest
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OutboundManifest:
+    timestamp: str
+    stage: str
+    mode: str
+    destination: str
+    provider: str
+    model: str
+    endpoint: str
+    fields_included: tuple[str, ...]
+    fields_excluded: tuple[str, ...]
+    payload_chars: int
+    redacted_count: int
+    redacted_categories: tuple[str, ...]
+    redacted_counts: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "timestamp": self.timestamp,
+            "stage": self.stage,
+            "mode": self.mode,
+            "destination": self.destination,
+            "provider": self.provider,
+            "model": self.model,
+            "endpoint": self.endpoint,
+            "fields_included": list(self.fields_included),
+            "fields_excluded": list(self.fields_excluded),
+            "payload_chars": int(self.payload_chars),
+            "redacted_count": int(self.redacted_count),
+            "redacted_categories": list(self.redacted_categories),
+            "redacted_counts": dict(self.redacted_counts),
+        }
+
+    def format_summary(self) -> str:
+        cats = ",".join(self.redacted_categories) or "-"
+        fields = ",".join(self.fields_included) or "-"
+        return (
+            f"[出网清单] {self.timestamp} stage={self.stage} mode={self.mode} "
+            f"dest={self.destination} provider={self.provider or '-'} "
+            f"model={self.model or '-'} endpoint={self.endpoint or '-'} "
+            f"fields={fields} chars={self.payload_chars} "
+            f"redacted={self.redacted_count} categories={cats}"
+        )
+
+
+def _as_str_tuple(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    try:
+        return tuple(str(item) for item in value)
+    except TypeError:
+        return ()
+
+
+def _as_count_dict(value: Any) -> dict[str, int]:
+    """Sanitize a redaction-count mapping to ``{str: int}`` only — never raw secrets."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            continue
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            continue
+        try:
+            out[key] = int(item)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def build_outbound_manifest(
+    stage: str,
+    *,
+    provider: str = "",
+    model: str = "",
+    endpoint: str = "",
+    fields_included: Any = None,
+    fields_excluded: Any = None,
+    payload_chars: int = 0,
+    redaction_summary: dict | None = None,
+    redacted_counts: dict | None = None,
+    mode: str | None = None,
+) -> OutboundManifest:
+    stage_name = (stage or "").strip().lower()
+    with _LOCK:
+        effective_mode = normalize_mode(mode) if mode is not None else _mode
+        destination = _destination_for(stage_name, effective_mode, _cloud_stages)
+
+    inventory = STAGE_INVENTORY.get(stage_name, {}) or {}
+    if fields_included is None:
+        fields_included = inventory.get("outbound_fields")
+    if fields_excluded is None:
+        fields_excluded = inventory.get("excluded_fields")
+
+    summary = redaction_summary or {}
+    try:
+        redacted_count = int(summary.get("total_redactions", 0) or 0)
+    except (TypeError, ValueError):
+        redacted_count = 0
+
+    counts = redacted_counts if redacted_counts is not None else summary.get("counts")
+
+    return OutboundManifest(
+        timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        stage=stage_name,
+        mode=effective_mode,
+        destination=destination,
+        provider=str(provider or ""),
+        model=str(model or ""),
+        endpoint=sanitize_endpoint(endpoint),
+        fields_included=_as_str_tuple(fields_included),
+        fields_excluded=_as_str_tuple(fields_excluded),
+        payload_chars=int(payload_chars or 0),
+        redacted_count=redacted_count,
+        redacted_categories=_as_str_tuple(summary.get("categories")),
+        redacted_counts=_as_count_dict(counts),
+    )
+
+
+def record_manifest(manifest: OutboundManifest) -> OutboundManifest:
+    with _LOCK:
+        _manifests.append(manifest)
+    return manifest
+
+
+def recent_manifests(limit: int = 20, *, stage: str | None = None) -> list[dict]:
+    wanted = (stage or "").strip().lower() if stage else None
+    with _LOCK:
+        items = list(_manifests)
+    if wanted:
+        items = [item for item in items if item.stage == wanted]
+    items.reverse()
+    try:
+        count = int(limit)
+    except (TypeError, ValueError):
+        count = 20
+    if count < 0:
+        count = 0
+    return [item.to_dict() for item in items[:count]]
+
+
+def clear_manifests() -> None:
+    with _LOCK:
+        _manifests.clear()
+
+
+# ---------------------------------------------------------------------------
+# 7. Local small-model / heuristic helpers
+# ---------------------------------------------------------------------------
+
 _TEXT_KEYS = ("text", "content", "message", "body", "msg")
 _ID_KEYS = ("id", "msg_id", "message_id", "uid", "key")
 
@@ -595,7 +1074,7 @@ def local_draft_replies(
     result["source"] = "local_only"
     result["engine"] = "local_template_guard"
     result["data_boundary"] = {
-        "mode": MODE_LOCAL_ONLY,
+        "mode": get_mode(),
         "destination": "local",
         "egress": False,
     }
@@ -643,3 +1122,57 @@ def local_retrieve_messages(
         except TypeError:
             return []
     return []
+
+
+# ---------------------------------------------------------------------------
+# Smoke test
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    assert normalize_mode(None) == MODE_HYBRID
+    assert normalize_mode("  HYBRID ") == MODE_HYBRID
+    assert normalize_mode("bogus") == MODE_LOCAL_ONLY
+    assert normalize_cloud_stages(None) == CLOUD_ELIGIBLE_STAGES
+    assert normalize_cloud_stages(["ocr", "drafting", "drafting", "nope"]) == ("drafting",)
+    assert set(STAGE_INVENTORY) == set(PIPELINE_STAGES)
+
+    sample = (
+        "密钥 sk-abcdefghijklmnop 手机号 13800138000 "
+        "八点地铁口 10:30 6块 明天见 S U"
+    )
+    redacted = redact_text(sample)
+    assert "sk-abcdefghijklmnop" not in redacted.text
+    assert "13800138000" not in redacted.text
+    for safe in ("八点地铁口", "10:30", "6块", "明天见"):
+        assert safe in redacted.text, safe
+    assert redact_text("S U").total_redactions == 0
+
+    payload, summary = redact_payload({"a": "密码是hunter2", "b": ["x@y.com"]})
+    assert summary["total_redactions"] >= 2
+    assert "hunter2" not in str(payload)
+
+    with mode_scope(MODE_LOCAL_ONLY):
+        assert stage_destination("intent") == "local"
+        try:
+            require_cloud_allowed("intent", "https://u:p@api.example.com/v1?x=1#f")
+        except LocalOnlyEgressError as exc:
+            assert exc.stage == "intent"
+            assert exc.endpoint == "https://api.example.com/v1"
+        else:
+            raise AssertionError("expected LocalOnlyEgressError")
+    assert stage_destination("ocr") == "local"
+
+    manifest = build_outbound_manifest(
+        "intent",
+        provider="p",
+        model="m",
+        endpoint="https://u:p@api.example.com/v1?x=1",
+        fields_included=["recent_messages"],
+        payload_chars=10,
+        redaction_summary=summary,
+    )
+    record_manifest(manifest)
+    assert recent_manifests(1)
+    assert manifest.format_summary()
+
+    print("data_boundary ok")
